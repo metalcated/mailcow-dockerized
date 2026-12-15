@@ -3,8 +3,20 @@ function app_passwd($_action, $_data = null) {
 	global $pdo;
 	global $lang;
   $_data_log = $_data;
-  !isset($_data_log['app_passwd']) ?: $_data_log['app_passwd'] = '*';
-  !isset($_data_log['app_passwd2']) ?: $_data_log['app_passwd2'] = '*';
+  foreach (array('app_passwd', 'app_passwd2', 'password', 'password2') as $field) {
+    if (isset($_data_log[$field])) {
+      $_data_log[$field] = '*';
+    }
+  }
+  if (in_array($_action, array('add', 'edit', 'delete'), true) &&
+      !in_array($_SESSION['acl']['app_passwds'] ?? null, array(1, '1'), true)) {
+    $_SESSION['return'][] = array(
+      'type' => 'danger',
+      'log' => array(__FUNCTION__, $_action),
+      'msg' => 'access_denied'
+    );
+    return false;
+  }
   if (isset($_data['username']) && filter_var($_data['username'], FILTER_VALIDATE_EMAIL)) {
     if (!hasMailboxObjectAccess($_SESSION['mailcow_cc_username'], $_SESSION['mailcow_cc_role'], $_data['username'])) {
       $_SESSION['return'][] = array(
