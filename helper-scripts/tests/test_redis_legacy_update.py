@@ -43,8 +43,14 @@ class RedisComposeTests(unittest.TestCase):
             "data/conf/dovecot/auth/passwd-verify.lua", "data/web/inc/init_db.inc.php",
         ):
             with self.subTest(path=path):
+                expected = BASELINE
+                if path == "data/web/inc/sessions.inc.php":
+                    # Redis left sessions untouched; the November admin policy did not.
+                    self.assertEqual(run("git", "show", STAGE + ":" + path),
+                                     run("git", "show", BASELINE + ":" + path))
+                    expected = "9489ccd6"
                 self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
-                    ["git", "show", BASELINE + ":" + path], cwd=ROOT))
+                    ["git", "show", expected + ":" + path], cwd=ROOT))
 
     def test_handoff_gates_and_backup_before_replacement(self):
         script = HELPER.read_text()

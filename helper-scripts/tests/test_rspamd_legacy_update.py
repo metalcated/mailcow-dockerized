@@ -5,6 +5,7 @@ from email import policy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -33,6 +34,26 @@ exec rspamd -f -u _rspamd -g _rspamd
 
 
 class RspamdScopeTests(unittest.TestCase):
+    def test_domain_footers_use_literal_substitution(self):
+        source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()
+        footer = source[source.index("name = 'MOO_FOOTER'"):]
+        self.assertNotIn("jinja_template", footer)
+        for part in ("html", "plain"):
+            self.assertIn(f"footer.{part} = expand_footer(footer.{part}, replacements)", footer)
+
+    @unittest.skipUnless(shutil.which("lua"), "Install Lua to run placeholder checks")
+    def test_placeholder_values_are_not_reinterpreted(self):
+        source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()
+        start = source.index("local function expand_footer(")
+        helper = source[start:source.index("rspamd_config:register_symbol(", start)]
+        run("lua", "-", input=helper + r"""
+local fields = {from_name = 'Example', custom_1 = '50% {= from_name =}', count = 0}
+assert(expand_footer('{=from_name=}/{= missing =}/{= count =}', fields) == 'Example//0')
+assert(expand_footer('{= custom_1 =}', fields) == '50% {= from_name =}')
+assert(expand_footer('{= 2 + 2 =}', fields) == '{= 2 + 2 =}')
+assert(expand_footer('', fields) == '')
+""")
+
     def test_image_only_compose_and_override(self):
         before = compose(run("git", "show", BASELINE + ":docker-compose.yml"))
         source = run("git", "show", "cb14bf54:docker-compose.yml")
@@ -60,10 +81,15 @@ class RspamdRuntimeTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory(prefix=prefix) as directory:
                 fixture = Path(directory)
-                (fixture / "router.php").write_text("<?php header('Content-Type: application/json'); echo json_encode(['html'=>'<p>Fixture footer</p>','plain'=>'Fixture footer','skip_replies'=>0]);")
+                (fixture / "router.php").write_text("""<?php
+header('Content-Type: application/json');
+$text = 'Fixture footer {= auth_user =} / {=custom_1=} / {= 2 + 2 =}';
+echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
+    'vars'=>json_encode(['custom_1'=>'50% {= from_name =}'])]);
+""")
                 redis = prefix + "-redis"
                 containers.append(redis)
-                run("docker", "run", "-d", "--name", redis, "--network", network, "--network-alias", "redis", "--network-alias", "redis-mailcow", REDIS, "redis-server", "--save", "", "--appendonly", "no")
+                run("docker", "run", "-d", "--name", redis, "--tmpfs", "/data", "--network", network, "--network-alias", "redis", "--network-alias", "redis-mailcow", REDIS, "redis-server", "--save", "", "--appendonly", "no")
                 php = prefix + "-http"
                 containers.append(php)
                 run("docker", "run", "-d", "--name", php, "--network", network, "--network-alias", "nginx", "--mount", "type=bind,src={},dst=/fixture,readonly".format(fixture), "--entrypoint", "php", PHP, "-S", "0.0.0.0:8081", "/fixture/router.php")
@@ -100,12 +126,25 @@ class RspamdRuntimeTests(unittest.TestCase):
                         logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
                         self.fail(logs.stdout + logs.stderr)
                     settings = '{"symbols_enabled":["MOO_FOOTER","MAILCOW_AUTH"]}'
-                    for encoding, body in (("7bit", "Plain fixture text."), ("8bit", "Unicode caf\u00e9 fixture."), ("quoted-printable", "Quoted caf=C3=A9 fixture.")):
-                        message = "From: Fixture <fixture@example.test>\r\nTo: receiver@example.test\r\nSubject: Offline footer fixture\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: " + encoding + "\r\n\r\n" + body + "\r\n"
+                    for subtype, encoding, body, reply in (
+                        ("plain", "7bit", "Plain fixture text.", False),
+                        ("plain", "8bit", "Unicode caf\u00e9 fixture.", False),
+                        ("plain", "quoted-printable", "Quoted caf=C3=A9 fixture.", False),
+                        ("html", "7bit", "<html><body>Fixture text.</body></html>", False),
+                        ("plain", "7bit", "Reply fixture text.", True),
+                    ):
+                        message = "From: Fixture <fixture@example.test>\r\nTo: receiver@example.test\r\nSubject: Offline footer fixture\r\n"
+                        if reply:
+                            message += "In-Reply-To: <previous@example.test>\r\n"
+                        message += f"MIME-Version: 1.0\r\nContent-Type: text/{subtype}; charset=utf-8\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n{body}\r\n"
                         output = run("docker", "exec", "-i", name, "rspamc", "-h", "127.0.0.1:11333", "-t", "10", "-u", "fixture@example.test", "-F", "fixture@example.test", "-r", "receiver@example.test", "--settings", settings, "-m", input=message)
                         parsed = email.message_from_string(output, policy=policy.default)
                         content = parsed.get_content()
-                        self.assertIn("Fixture footer", content, output)
+                        if reply:
+                            self.assertIn(body, content)
+                            self.assertNotIn("Fixture footer", content)
+                        else:
+                            self.assertIn("Fixture footer fixture@example.test / 50% {= from_name =} / {= 2 + 2 =}", content, output)
                         self.assertNotIn("=C3=A9", content)
                         self.assertNotIn("\ufffd", content)
                     gtube = "From: spam@example.test\r\nTo: receiver@example.test\r\nSubject: GTUBE\r\n\r\nXJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X\r\n"
