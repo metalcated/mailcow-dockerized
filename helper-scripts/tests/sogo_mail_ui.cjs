@@ -1,0 +1,273 @@
+// Offline browser check against the pinned SOGo client. Run with Node + Playwright.
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const root = path.resolve(__dirname, '../..');
+const config = path.join(root, 'data/conf/sogo');
+const css = path.join(config, 'theme-default.css');
+const image = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8')
+  .match(/SOGO_IMAGE:-([^}]+)/)[1];
+const resources = '/usr/local/lib/GNUstep/SOGo/WebServerResources/';
+function asset(file) {
+  return execFileSync('docker', ['run', '--rm', '--network=none', '--pull=never',
+    '--entrypoint', 'cat', image, resources + file], { maxBuffer: 6000000 });
+}
+
+async function generate(page) {
+  await page.setContent('<!doctype html><html><head></head><body></body></html>');
+  await page.evaluate(() => { window.DebugEnabled = true; });
+  for (const source of ['vendor/angular', 'vendor/angular-animate', 'vendor/angular-aria',
+    'vendor/angular-messages', 'vendor/angular-sanitize', 'vendor/angular-material',
+    'Common/mdColors.app', 'Common/Common.app']) {
+    await page.addScriptTag({ content: asset('js/' + source + '.js').toString() });
+  }
+  await page.addScriptTag({ path: path.join(config, 'custom-theme.js') });
+  return page.evaluate(() => {
+    angular.bootstrap(document.body, ['SOGo.Common']);
+    return Array.from(document.querySelectorAll('style[md-theme-style]'),
+      style => style.textContent + '\n').join('');
+  });
+}
+
+async function compose(page) {
+  await page.setContent(`<!doctype html><body class="md-default-theme">
+    <md-dialog class="sg-mail-editor md-default-theme md-transition-in" id="mailEditor" style="padding:16px;width:640px;max-width:100%">
+      <div class="pseudo-input-container"><label class="pseudo-input-label">To</label>
+        <md-chips><md-chip class="md-chip md-default-theme" style="display:inline-block;padding:6px 12px;border-radius:16px">
+          <span class="md-chip-content"><span class="sg-tile-content">recipient@example.org</span></span>
+        </md-chip></md-chips>
+      </div>
+      <md-input-container class="md-block md-input-has-value md-default-theme"><label>Subject</label>
+        <input class="md-input" name="subject" value="Test email"></md-input-container>
+      <md-input-container class="md-block sg-mail-editor-content">
+        <sg-ckeditor id="message-content"><textarea></textarea></sg-ckeditor>
+        <textarea class="plain-text" hidden></textarea>
+      </md-input-container>
+    </md-dialog>
+    <div id="detailView"><div class="mailer_mailcontent"><div class="sg-mail-part">Preview</div></div></div>
+  </body>`);
+  await page.addStyleTag({ content: asset('css/styles.css').toString() });
+  await page.addStyleTag({ path: css });
+  await page.addStyleTag({ content: `@font-face {font-family:"Material Icons";src:url(data:font/woff2;base64,${asset('fonts/MaterialIcons-Regular.woff2').toString('base64')})}
+    @font-face {font-family:"Fira Sans";src:url(data:font/woff;base64,${asset('fonts/FiraSans-Regular.woff').toString('base64')})}` });
+  await page.addScriptTag({ content: asset('js/vendor/ckeditor/build/ckeditor.js').toString() });
+  await page.addScriptTag({ path: path.join(config, 'custom-sogo.js') });
+  const result = await page.evaluate(async () => {
+    const editor = await ClassicEditor.create(document.querySelector('sg-ckeditor textarea'), {
+      licenseKey: 'GPL', toolbar: ['bold', 'italic', 'underline', '|', 'fontColor', 'fontSize', '|',
+        'numberedList', 'bulletedList', 'blockQuote', 'link', 'insertTable', 'undo', 'redo']
+    });
+    editor.setData('<p>Testing <strong>email</strong> contrast</p>');
+    const color = (selector, key = 'color') => getComputedStyle(document.querySelector(selector))[key];
+    return {
+      html: editor.getData(),
+      dialog: color('#mailEditor', 'backgroundColor'), subject: color('[name=subject]'),
+      text: color('.ck-editor__editable p'), background: color('.ck-editor__editable', 'backgroundColor'),
+      plain: color('.plain-text'), chip: color('md-chip .sg-tile-content'),
+      label: color('.pseudo-input-label'), toolbar: color('.ck-toolbar', 'backgroundColor'),
+      icon: color('.ck-toolbar .ck-button')
+    };
+  });
+  assert.deepEqual(result, {
+    html: '<p>Testing <strong>email</strong> contrast</p>',
+    dialog: 'rgb(48, 55, 62)', subject: 'rgb(241, 244, 246)',
+    text: 'rgb(237, 241, 245)', background: 'rgb(37, 43, 49)', plain: 'rgb(237, 241, 245)',
+    chip: 'rgb(245, 247, 250)', label: 'rgb(197, 205, 212)', toolbar: 'rgb(61, 71, 79)', icon: 'rgb(237, 241, 245)'
+  });
+  await page.locator('.sg-preview-theme-toggle').evaluate(b => b.click());
+  assert.equal(await page.locator('#detailView.sg-light-mail-preview').count(), 1);
+  await page.locator('.sg-preview-theme-toggle').evaluate(b => b.click());
+  assert.equal(await page.locator('#detailView.sg-dark-mail-preview').count(), 1);
+  if (process.env.SOGO_PREVIEWS) await page.locator('#mailEditor').screenshot({ path: path.join(process.env.SOGO_PREVIEWS, 'compose.png') });
+  console.log('Editor, recipient, toolbar, outgoing markup and preview toggles passed.');
+}
+
+async function mailbox(page) {
+  await page.evaluate(() => {
+    document.body.innerHTML = `<md-content id="messagesList" style="display:block;width:360px">
+      <md-list-item class="sg-message-list-item" sg-message="first"><button>First message</button></md-list-item>
+      <md-list-item class="sg-message-list-item" sg-message="second"><button>Second message</button></md-list-item>
+      <md-list-item class="sg-message-list-item" sg-message="third"><button>Third message</button></md-list-item>
+    </md-content><p class="sg-mail-part">Message body</p>`;
+  });
+  for (const source of ['vendor/angular', 'vendor/lodash']) {
+    await page.addScriptTag({ content: asset('js/' + source + '.js').toString() });
+  }
+  await page.evaluate(() => {
+    window.l = label => label;
+    let id = 0;
+    window.guid = () => 'fixture-' + (++id);
+    angular.module('material.components.virtualRepeat', []);
+    angular.module('SOGo.Common', []).value('$mdDialog', {});
+    angular.module('SOGo.MailerUI', ['SOGo.Common']).value('Mailbox', { selectedFolder: { type: 'inbox' } })
+      .config(['$compileProvider', p => p.debugInfoEnabled(false)]);
+  });
+  await page.addScriptTag({ content: asset('js/Common/sgHotkeys.service.js').toString() });
+  for (const source of ['sgMessageListItem.directive', 'MailboxController', 'MessageController']) {
+    await page.addScriptTag({ content: asset('js/Mailer/' + source + '.js').toString() });
+  }
+  // Real row, mailbox and viewer controllers. Stub backend boundaries, not menu commands.
+  await page.evaluate(() => {
+    window.calls = [];
+    const app = angular.bootstrap(document.querySelector('#messagesList'), ['SOGo.MailerUI']);
+    const Mailbox = app.get('Mailbox'), root = app.get('$rootScope'), q = app.get('$q');
+    const folder = {
+      id: '0/INBOX', path: 'INBOX', $displayName: 'Inbox', getLabels() {}, isSelectedMessage: () => false,
+      hasSelectedMessage: () => false, selectedCount() { return this.selectedMessages().length; },
+      selectedMessages() { return this.$messages.filter(m => m.selected); },
+      $copyMessages: (messages, dest) => record('copy', messages, dest),
+      $moveMessages: (messages, dest) => record('move', messages, dest),
+      $flagMessages: (messages, flag) => record('flag', messages, flag),
+      $deleteMessages: messages => record('delete', messages)
+    };
+    function record(name, messages, arg) {
+      calls.push([name, messages.map(m => m.uid), arg || '']);
+      return q.resolve(messages);
+    }
+    function message(uid) {
+      return { uid, $mailbox: folder, hasattachment: true, isread: false, isflagged: false,
+        toggleRead() { this.isread = !this.isread; }, toggleFlag() { this.isflagged = !this.isflagged; },
+        $reply() { return { uid }; }, downloadAttachmentsArchive() { calls.push(['attachments', uid]); }
+      };
+    }
+    folder.$messages = [root.first = message(1), root.second = message(2), root.third = message(3)];
+    const account = { id: '0', name: 'Test account', $flattenMailboxes: () => [
+      folder, { id: '0/Work', $displayName: 'Work' }, { id: '0/Other', $displayName: '<img src=bogus>' }
+    ] };
+    const Preferences = { defaults: {} };
+    Object.assign(Mailbox, { selectedFolder: folder, $rootScope: root, $Preferences: Preferences });
+    const locals = {
+      $scope: root, stateMailbox: folder, stateAccounts: [account], stateAccount: account,
+      $state: { go(name, params) {
+        calls.push(['open', params.messageId]);
+        return q.resolve().then(() => {
+          if (window.failLoad) return;
+          const viewer = app.get('$controller')('MessageController', {
+            ...locals, stateMessage: folder.$messages.find(m => m.uid === params.messageId)
+          });
+          viewer.$onInit();
+        });
+      } },
+      $mdDialog: { show(options) { calls.push(['compose', options.locals.stateMessage.uid]); return q.defer().promise; } },
+      Dialog: { confirm() { calls.push(['confirm']); window.confirmation = q.defer(); return confirmation.promise; } },
+      $mdToast: { show() {}, simple() { return this; }, textContent() { return this; }, position() { return this; }, hideDelay() {} },
+      encodeUriFilter: encodeURIComponent, sgConstant: {}, sgSettings: {},
+      sgFocus() {}, Preferences, Account: {}, $mdMedia: () => true, $mdPanel: {}, ImageGallery: { setMessage() {} },
+      Calendar: {}, Component: {}, Message: {}, AddressBook: {}, Card: {}
+    };
+    const box = app.get('$controller')('MailboxController', locals);
+    root.mailbox = box;
+    box.$onInit();
+    root.$digest();
+  });
+  const menu = page.getByRole('menu');
+  const item = name => menu.getByRole('menuitem', { name, exact: true });
+  const open = (index = 0) => page.locator('.sg-message-list-item button').nth(index).click({ button: 'right' });
+  const calls = () => page.evaluate(() => window.calls.splice(0));
+  const update = fn => page.evaluate(fn);
+  await open();
+  await menu.waitFor();
+  assert.equal(await item('Delete').evaluate(b => getComputedStyle(b).color), 'rgb(255, 180, 174)');
+  assert.equal(await menu.locator('[role=separator]').first().evaluate(b => getComputedStyle(b).borderTopWidth), '1px');
+  if (process.env.SOGO_PREVIEWS) await menu.screenshot({ path: path.join(process.env.SOGO_PREVIEWS, 'message-menu.png') });
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await item('Open in New Window').evaluate(b => b === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.count(), 0);
+  assert.deepEqual(await calls(), []);
+  await open();
+  await item('Flag').click();
+  await open();
+  await item('Unflag').click();
+  await open();
+  await item('Mark as Read').click();
+  await open();
+  await item('Mark as Unread').click();
+  await open();
+  await item('More mail options').click();
+  await item('Download all attachments').click();
+  assert.deepEqual(await calls(), [['attachments', 1]]);
+  await open();
+  await item('Copy To').click();
+  assert.equal(await menu.locator('img').count(), 0);
+  assert.ok(await item('Inbox').isDisabled());
+  await item('Work').click();
+  assert.deepEqual(await calls(), [['copy', [1], '/0/Work']]);
+  await open(1);
+  await item('Move To').click();
+  await item('Work').click();
+  assert.deepEqual(await calls(), [['move', [2], '/0/Work']]);
+  await open(1);
+  await item('Select All').click();
+  await open();
+  assert.equal(await item('Reply').count(), 0);
+  await page.keyboard.press('Delete');
+  assert.deepEqual(await calls(), []);
+  await item('Flag').click();
+  assert.deepEqual(await calls(), [['flag', [1, 2, 3], '\\Flagged']]);
+  await open();
+  await item('Delete').click();
+  assert.deepEqual(await calls(), [['confirm']]);
+  await update(() => $mailboxController.service.$rootScope.$apply(() => confirmation.resolve()));
+  assert.deepEqual(await calls(), [['delete', [1, 2, 3], '']]);
+  await open();
+  await item('Deselect All').click();
+  await open();
+  await update(() => { $mailboxController.service.$rootScope.third.selected = true; });
+  await item('Delete').click();
+  assert.deepEqual(await calls(), []);
+  await open();
+  await update(() => {
+    const root = $mailboxController.service.$rootScope;
+    root.$apply(() => { root.first = root.second; });
+  });
+  await item('Delete').click();
+  assert.deepEqual(await calls(), []);
+  await open();
+  await item('Reply').click();
+  assert.deepEqual(await calls(), [['open', 2], ['compose', 2]]);
+  await update(() => { window.failLoad = true; $mailboxController.messageDialog = null; });
+  await open(2);
+  await item('Reply').click();
+  assert.deepEqual(await calls(), [['open', 3]]);
+  await update(() => { $mailboxController.service.$rootScope.third.isDraft = true; });
+  await page.setViewportSize({ width: 320, height: 420 });
+  await open(2);
+  assert.equal(await item('Edit').count(), 1);
+  assert.equal(await item('Reply').count(), 0);
+  const bounds = await menu.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 320 && bounds.y + bounds.height <= 420);
+  await page.locator('.sg-mail-part').dispatchEvent('contextmenu');
+  assert.equal(await menu.count(), 0);
+  console.log('Message menu: native selection, move/copy, attachments, confirmation, stale target, reply, draft and viewport passed.');
+}
+
+async function main() {
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    const generated = await generate(page);
+    assert.deepEqual(errors, []);
+    assert.ok(generated.includes('.sg-preview-theme-toggle'));
+    if (process.argv.includes('--generate')) fs.writeFileSync(css, generated);
+    assert.ok(generated === fs.readFileSync(css, 'utf8'), 'Regenerate theme-default.css with --generate');
+    console.log('Compiled SOGo theme matches the source.');
+    const ui = await browser.newPage();
+    ui.setDefaultTimeout(3500);
+    ui.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+    ui.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
+    await ui.route('**/*', route => route.abort());
+    await compose(ui);
+    await mailbox(ui);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

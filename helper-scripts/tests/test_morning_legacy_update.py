@@ -16,7 +16,13 @@ class MorningHandoffTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(after["services"]["acme-mailcow"]["image"], "ghcr.io/mailcow/acme:1.92")
         self.assertEqual(after["services"]["watchdog-mailcow"]["image"], "ghcr.io/mailcow/watchdog:2.07")
-        for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx", "data/conf/sogo",
+        # Only the three browser assets have since changed in the SOGo directory.
+        self.assertEqual(run("git", "diff", "72055a93", "9489ccd6", "--", "data/conf/sogo"), "")
+        self.assertEqual(run("git", "diff", "72055a93", "--", "data/conf/sogo",
+                             ":(exclude)data/conf/sogo/custom-theme.js",
+                             ":(exclude)data/conf/sogo/custom-sogo.js",
+                             ":(exclude)data/conf/sogo/theme-default.css"), "")
+        for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx",
                      "data/conf/rspamd/local.d/redis.conf", "data/web/inc/init_db.inc.php",
                      "data/Dockerfiles/netfilter", "data/Dockerfiles/phpfpm/docker-entrypoint.sh"):
             self.assertEqual(run("git", "diff", "72055a93", "--", path), "")
