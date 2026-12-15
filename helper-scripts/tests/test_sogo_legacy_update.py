@@ -49,11 +49,17 @@ class SogoComposeTests(unittest.TestCase):
         self.assertEqual(rollback, expected)
         self.assertEqual(compose(source, sogo_image=""), compose(source))
 
-    def test_authentication_schema_theme_and_routes_are_unchanged(self):
+    def test_image_update_preserved_theme_at_rollout(self):
+        for asset in ASSETS:
+            path = "data/conf/sogo/" + asset
+            with self.subTest(path=path):
+                self.assertEqual(subprocess.check_output(["git", "show", STAGE + ":" + path], cwd=ROOT),
+                                 subprocess.check_output(["git", "show", BASELINE + ":" + path], cwd=ROOT))
+
+    def test_authentication_schema_and_routes_are_unchanged(self):
         for path in (
             "data/conf/sogo/sogo.conf", "data/conf/sogo/plist_ldap",
-            "data/conf/sogo/custom-theme.js", "data/conf/sogo/custom-sogo.js",
-            "data/conf/sogo/theme-default.css", "data/web/inc/init_db.inc.php",
+            "data/web/inc/init_db.inc.php",
             "data/conf/nginx/templates/sites-default.conf.j2",
             "data/conf/dovecot/auth/passwd-verify.lua",
         ):
