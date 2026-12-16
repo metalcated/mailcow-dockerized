@@ -32,6 +32,55 @@ async function generate(page) {
   });
 }
 
+async function transitions(page) {
+  // Use the running mdColors stylesheet: SOGo adds foreground rules after the theme loads.
+  await page.addStyleTag({ content: asset('css/styles.css').toString() });
+  const states = await page.evaluate(() => {
+    const accent = 'md-default-theme md-accent md-hue-1 md-fg';
+    const overlay = document.createElement('div');
+    document.body.appendChild(overlay);
+    const samples = [];
+    for (const [state, label] of [['authenticating', 'Authenticating'], ['logged', 'Welcome'],
+      ['sending', 'Sending'], ['sent', 'Sent'], ['error', 'Retry']]) {
+      // The composer sets the foreground on the parent too. Sending inherits it; Sent resets it.
+      const mail = state === 'sending' || state === 'sent';
+      overlay.innerHTML = `<sg-ripple class="md-default-theme md-accent md-bg ${state === 'error' ? 'md-warn' : ''}"></sg-ripple>
+        <sg-ripple-content class="md-flex ${mail ? accent : ''}">
+          <div ng-switch-when="${state}">
+            <md-progress-circular class="md-default-theme md-hue-1"><svg><path/></svg></md-progress-circular>
+            <md-icon class="md-default-theme md-accent md-hue-1 sg-icon--large">done</md-icon>
+            <div class="md-padding ${state === 'sending' ? '' : accent}">${label}</div>
+            <button class="md-button md-default-theme" sg-ripple-click="loginContent">Retry</button>
+          </div>
+        </sg-ripple-content>`;
+      const style = selector => getComputedStyle(overlay.querySelector(selector));
+      samples.push([label, style('sg-ripple').backgroundColor, style('.md-padding').color,
+        style('md-icon').color, style('path').stroke, style('button').color]);
+    }
+    overlay.innerHTML = `<md-toast class="md-default-theme"><div class="md-toast-content">
+      <span class="md-toast-text">Message</span>
+      <button class="md-button md-highlight md-accent">View</button>
+    </div></md-toast>`;
+    samples.push(['Notification', getComputedStyle(overlay.querySelector('.md-toast-content')).backgroundColor,
+      getComputedStyle(overlay.querySelector('span')).color, getComputedStyle(overlay.querySelector('button')).color]);
+    overlay.remove();
+    return samples;
+  });
+  function luminance(color) {
+    assert.match(color, /^rgb\(/);
+    const [r, g, b] = color.match(/\d+/g).map(x => x / 255)
+      .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  for (const [state, background, ...colors] of states) {
+    for (const color of colors) {
+      const ratio = (luminance(color) + 0.05) / (luminance(background) + 0.05);
+      assert.ok(ratio >= 4.5, `${state}: ${color} on ${background} gives ${ratio.toFixed(2)}:1`);
+    }
+  }
+  console.log('Login, send, error, notification and action contrast passed.');
+}
+
 async function compose(page) {
   await page.setContent(`<!doctype html><body class="md-default-theme">
     <md-dialog class="sg-mail-editor md-default-theme md-transition-in" id="mailEditor" style="padding:16px;width:640px;max-width:100%">
@@ -258,6 +307,7 @@ async function main() {
     if (process.argv.includes('--generate')) fs.writeFileSync(css, generated);
     assert.ok(generated === fs.readFileSync(css, 'utf8'), 'Regenerate theme-default.css with --generate');
     console.log('Compiled SOGo theme matches the source.');
+    await transitions(page);
     const ui = await browser.newPage();
     ui.setDefaultTimeout(3500);
     ui.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
