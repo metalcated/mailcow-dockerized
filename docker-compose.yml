@@ -185,8 +185,10 @@ services:
             - phpfpm
 
     sogo-mailcow:
-      image: ${SOGO_IMAGE:-ghcr.io/mailcow/sogo:5.12.12-1@sha256:dddbb48cbfbd0dd984953fd69e45ed3b33d157665f0ac3df9c0237876ebe8ae0}
+      image: ${SOGO_IMAGE:-ghcr.io/mailcow/sogo:5.12.13-1@sha256:f6b085494f4582ec069f529d9dd367c0d61134576bbf6bfe4103a5f97671901f}
       environment:
+        # Match this fork's init_db.inc.php. Keep its mount for 5.12.12 rollback.
+        - DB_VERSION=20112024_1105
         - DBNAME=${DBNAME}
         - DBUSER=${DBUSER}
         - DBPASS=${DBPASS}

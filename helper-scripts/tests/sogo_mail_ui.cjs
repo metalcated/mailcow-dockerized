@@ -63,6 +63,23 @@ async function transitions(page) {
     </div></md-toast>`;
     samples.push(['Notification', getComputedStyle(overlay.querySelector('.md-toast-content')).backgroundColor,
       getComputedStyle(overlay.querySelector('span')).color, getComputedStyle(overlay.querySelector('button')).color]);
+    overlay.innerHTML = `<div class="md-dialog-container">
+      <md-dialog class="md-default-theme">
+        <md-dialog-content><h2 class="md-title">Confirm</h2><div class="md-dialog-content-body">Delete?</div></md-dialog-content>
+        <md-dialog-actions><button class="md-button">Cancel</button><button class="md-button md-primary">Delete</button></md-dialog-actions>
+      </md-dialog>
+    </div>
+    <md-list-item class="sg-message-list-item sg-star-bg md-default-theme">
+      <span class="sg-md-subhead">Sender</span><span class="sg-md-body">Subject</span>
+      <span class="sg-tile-date">Today</span><md-icon class="sg-icon-star md-default-theme">star</md-icon>
+    </md-list-item>`;
+    const style = selector => getComputedStyle(overlay.querySelector(selector));
+    samples.push(['Confirmation', style('md-dialog').backgroundColor,
+      style('.md-title').color, style('.md-dialog-content-body').color]);
+    samples.push(['Confirmation actions', style('md-dialog-actions').backgroundColor,
+      style('button').color, style('button.md-primary').color]);
+    samples.push(['Flagged mail', style('.sg-star-bg').backgroundColor, style('.sg-md-subhead').color,
+      style('.sg-md-body').color, style('.sg-tile-date').color, style('.sg-icon-star').color]);
     overlay.remove();
     return samples;
   });
@@ -78,7 +95,7 @@ async function transitions(page) {
       assert.ok(ratio >= 4.5, `${state}: ${color} on ${background} gives ${ratio.toFixed(2)}:1`);
     }
   }
-  console.log('Login, send, error, notification and action contrast passed.');
+  console.log('Login, send, error, notification, confirmation dialog and flagged mail contrast passed.');
 }
 
 async function compose(page) {

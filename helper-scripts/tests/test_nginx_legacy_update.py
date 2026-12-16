@@ -51,7 +51,7 @@ class NginxComposeTests(unittest.TestCase):
 
     def test_december_image_only_rollback_and_retry(self):
         before = compose(run("git", "show", "fcfdb37b:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "c9bfd60d:docker-compose.yml")
         self.assertEqual(before["services"]["nginx-mailcow"]["image"], OLD_IMAGE)
         self.assertEqual(compose(source, nginx_image=OLD_IMAGE), before)
         before["services"]["nginx-mailcow"]["image"] = IMAGE

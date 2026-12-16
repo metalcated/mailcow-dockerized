@@ -22,8 +22,9 @@ from test_phpfpm_legacy_update import ROOT, compose, run
 
 BASELINE = "f42caf12"
 STAGE = "4d1a89d2"
-OLD_IMAGE = "ghcr.io/mailcow/sogo:5.12.9-1"
-IMAGE = "ghcr.io/mailcow/sogo:5.12.12-1@sha256:dddbb48cbfbd0dd984953fd69e45ed3b33d157665f0ac3df9c0237876ebe8ae0"
+OCTOBER_ROLLBACK = "ghcr.io/mailcow/sogo:5.12.9-1"
+OLD_IMAGE = "ghcr.io/mailcow/sogo:5.12.12-1@sha256:dddbb48cbfbd0dd984953fd69e45ed3b33d157665f0ac3df9c0237876ebe8ae0"
+IMAGE = "ghcr.io/mailcow/sogo:5.12.13-1@sha256:f6b085494f4582ec069f529d9dd367c0d61134576bbf6bfe4103a5f97671901f"
 ASSETS = {
     "custom-theme.js": "js/theme.js",
     "custom-sogo.js": "js/custom-sogo.js",
@@ -37,17 +38,31 @@ class SogoComposeTests(unittest.TestCase):
         new = compose(run("git", "show", STAGE + ":docker-compose.yml"))
         old_image = old["services"]["sogo-mailcow"].pop("image")
         new_image = new["services"]["sogo-mailcow"].pop("image")
-        self.assertEqual(old_image, OLD_IMAGE)
-        self.assertEqual(new_image, IMAGE)
+        self.assertEqual(old_image, OCTOBER_ROLLBACK)
+        self.assertEqual(new_image, OLD_IMAGE)
         self.assertEqual(old, new)
 
     def test_image_rollback_and_retry(self):
         source = run("git", "show", STAGE + ":docker-compose.yml")
         expected = compose(source)
-        rollback = compose(source, sogo_image=OLD_IMAGE)
-        expected["services"]["sogo-mailcow"]["image"] = OLD_IMAGE
+        rollback = compose(source, sogo_image=OCTOBER_ROLLBACK)
+        expected["services"]["sogo-mailcow"]["image"] = OCTOBER_ROLLBACK
         self.assertEqual(rollback, expected)
         self.assertEqual(compose(source, sogo_image=""), compose(source))
+
+    def test_december_image_and_legacy_schema_only(self):
+        before = compose(run("git", "show", "c9bfd60d:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        service = before["services"]["sogo-mailcow"]
+        self.assertEqual(service["image"], OLD_IMAGE)
+        schema = re.findall(r'\$db_version\s*=\s*"([^"]+)";',
+                            (ROOT / "data/web/inc/init_db.inc.php").read_text())
+        self.assertEqual(schema, ["20112024_1105"])
+        service["environment"]["DB_VERSION"] = schema[0]
+        self.assertEqual(compose(source, sogo_image=OLD_IMAGE), before)
+        service["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, sogo_image=""), before)
 
     def test_image_update_preserved_theme_at_rollout(self):
         for asset in ASSETS:
@@ -100,12 +115,12 @@ class SogoRuntimeTests(unittest.TestCase):
                   if line.strip().startswith("docker run ")]
         with tempfile.TemporaryDirectory(prefix="mailcow-sogo-preflight-") as directory:
             env = os.environ.copy()
-            env.update({"SOGO_TARGET": IMAGE, "RECOVERY_DIR": directory,
+            env.update({"SOGO_TARGET": OLD_IMAGE, "RECOVERY_DIR": directory,
                         "PWD": str(ROOT)})
             for check in checks:
                 run("bash", "-euc", check, env=env)
             actual = (Path(directory) / "new-startup.sha256").read_text()
-            expected = self.container(OLD_IMAGE, ["-ec",
+            expected = self.container(OCTOBER_ROLLBACK, ["-ec",
                 "sha256sum /bootstrap-sogo.sh /docker-entrypoint.sh /etc/supervisor/supervisord.conf"])
             self.assertEqual(actual, expected)
 
@@ -125,10 +140,19 @@ class SogoRuntimeTests(unittest.TestCase):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             raise
 
-    def test_packaged_startup_matches_previous_image(self):
-        script = "sha256sum /bootstrap-sogo.sh /docker-entrypoint.sh /etc/supervisor/supervisord.conf"
+    def test_only_schema_wait_changes_in_packaged_startup(self):
+        script = "sha256sum /docker-entrypoint.sh /etc/supervisor/supervisord.conf"
         self.assertEqual(self.container(OLD_IMAGE, ["-ec", script]),
                          self.container(IMAGE, ["-ec", script]))
+        def bootstrap_parts(image):
+            script = self.container(image, ["-ec", "cat /bootstrap-sogo.sh"])
+            start, wait = script.split("# Wait for updated schema", 1)
+            wait, end = wait.split('echo "DB schema is', 1)
+            return (start, end), wait
+        old, _ = bootstrap_parts(OLD_IMAGE)
+        new, wait = bootstrap_parts(IMAGE)
+        self.assertEqual(old, new)
+        self.assertIn('while [[ "${DBV_NOW}" != "${DB_VERSION}" ]]', wait)
         report = self.container(IMAGE, ["-ec", """
             bash -n /bootstrap-sogo.sh
             test -d /usr/local/lib/GNUstep/SOGo/ActiveSync.SOGo
@@ -136,9 +160,9 @@ class SogoRuntimeTests(unittest.TestCase):
             test -x /usr/sbin/sogo-ealarms-notify
             ldd /usr/local/sbin/sogod > /tmp/sogo-libraries
             ! grep -q 'not found' /tmp/sogo-libraries
-            grep -aom1 '5[.]12[.]12' /usr/local/sbin/sogod /usr/local/lib/sogo/libSOGo.so.5
+            grep -aom1 '5[.]12[.]13' /usr/local/sbin/sogod /usr/local/lib/sogo/libSOGo.so.5
         """])
-        self.assertIn("5.12.12", report)
+        self.assertIn("5.12.13", report)
 
     def test_ldap_adapter_preserves_template_and_rejects_missing_arguments(self):
         with tempfile.TemporaryDirectory(prefix="mailcow-ldap-fixture-") as directory:
@@ -175,12 +199,13 @@ python3 -c 'import json,base64,hashlib; from pathlib import Path; print(json.dum
                 path = binaries / name
                 path.write_text(content)
                 path.chmod(0o755)
-            service = compose((ROOT / "docker-compose.yml").read_text())["services"]["sogo-mailcow"]
+            service = compose((ROOT / "docker-compose.yml").read_text(), sogo_image=image)["services"]["sogo-mailcow"]
             mounts = [(binaries, "/fixture/bin")]
             for mount in service["volumes"]:
                 if mount["type"] == "bind" and mount["target"] != "/hooks":
                     mounts.append((mount["source"], mount["target"]))
-            output = self.container(image, ["-ec", "mkdir -p /sogo_web /sogo_backup; exec bash /bootstrap-sogo.sh"], mounts, [
+            output = self.container(service["image"], ["-ec", "mkdir -p /sogo_web /sogo_backup; exec timeout 30 bash /bootstrap-sogo.sh"], mounts, [
+                "DB_VERSION=" + service["environment"]["DB_VERSION"],
                 "PATH=/fixture/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "DBUSER=fixture", "DBPASS=fixture-only", "DBNAME=fixture", "MASTER=" + master,
                 "IPV4_NETWORK=172.22.1", "MAILCOW_PASS_SCHEME=BLF-CRYPT", "TZ=America/New_York",
