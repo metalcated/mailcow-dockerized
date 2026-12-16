@@ -486,7 +486,8 @@ services:
         - ./data/Dockerfiles/netfilter/modules/IPTables.py:/app/modules/IPTables.py:ro,z
 
     watchdog-mailcow:
-      image: ghcr.io/mailcow/watchdog:2.07
+      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.13@sha256:0eccc183c4aec13faed8fb335128443b9353574029cee4ec2464dddfad24c727}
+      command: ["/bin/bash", "${WATCHDOG_SCRIPT:-/watchdog-legacy-entrypoint.sh}"]
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254
       tmpfs:
@@ -496,6 +497,7 @@ services:
         - mysql-socket-vol-1:/var/run/mysqld/
         - postfix-vol-1:/var/spool/postfix
         - ./data/assets/ssl:/etc/ssl/mail/:ro,z
+        - ./data/Dockerfiles/watchdog/legacy-entrypoint.sh:/watchdog-legacy-entrypoint.sh:ro,z
       restart: always
       depends_on:
         - postfix-mailcow
@@ -511,6 +513,9 @@ services:
         - DBUSER=${DBUSER}
         - DBPASS=${DBPASS}
         - DBROOT=${DBROOT}
+        - DB_VERSION=20112024_1105
+        - DEV_MODE=n
+        - SKIP_OLEFY=n
         - USE_WATCHDOG=${USE_WATCHDOG:-n}
         - WATCHDOG_NOTIFY_EMAIL=${WATCHDOG_NOTIFY_EMAIL:-}
         - WATCHDOG_NOTIFY_BAN=${WATCHDOG_NOTIFY_BAN:-y}
