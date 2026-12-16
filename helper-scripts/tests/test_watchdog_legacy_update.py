@@ -34,6 +34,7 @@ class WatchdogScopeTests(unittest.TestCase):
         self.assertEqual(new["environment"].pop("DB_VERSION"), schema)
         self.assertEqual(new["environment"].pop("DEV_MODE"), "n")
         self.assertEqual(new["environment"].pop("SKIP_OLEFY"), "n")
+        self.assertEqual(new["environment"].pop("WATCHDOG_NOTIFY_LOCAL_POSTFIX"), "y")
         mount = next(m for m in new["volumes"] if m["target"] == "/watchdog-legacy-entrypoint.sh")
         self.assertEqual(Path(mount["source"]), ROOT / ADAPTER)
         self.assertTrue(mount["read_only"])
@@ -43,6 +44,14 @@ class WatchdogScopeTests(unittest.TestCase):
         self.assertEqual(rollback["services"][SERVICE]["command"], ["/bin/bash", "/watchdog.sh"])
         self.assertEqual(rollback["services"][SERVICE]["image"], ROLLBACK)
         run("bash", "-n", ADAPTER)
+
+    def test_only_local_notification_switch_added_and_can_be_disabled(self):
+        before = compose(run("git", "show", "10f54996:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        for override, value in ((None, "y"), ("n", "n")):
+            after = compose(source, watchdog_local_postfix=override)
+            self.assertEqual(after["services"][SERVICE]["environment"].pop("WATCHDOG_NOTIFY_LOCAL_POSTFIX"), value)
+            self.assertEqual(after, before)
 
 
 @unittest.skipUnless(os.getenv("MAILCOW_TEST_WATCHDOG_RUNTIME") == "1", "Requires both images locally")
@@ -57,19 +66,79 @@ class WatchdogRuntimeTests(unittest.TestCase):
         cls.original = run(*cls.base, "--entrypoint", "cat", IMAGE, "/watchdog.sh")
         cls.rendered = run(*cls.base, IMAGE, "/bin/bash", "/adapter.sh", "--print")
 
-    def test_only_tls_policy_registration_omitted_and_wrong_image_rejected(self):
+    def test_only_worker_and_notification_route_changed_and_wrong_image_rejected(self):
         self.assertEqual(hashlib.sha256(self.original.encode()).hexdigest(),
                          "a1e661e550305e98d90a30121a169c17f000321eca23987bf954a58dc672ebb3")
         block = re.search(r'\(\nwhile true; do\n  if ! postfix-tlspol_checks; then.*?BACKGROUND_TASKS\+=\(\$\{PID\}\)',
                           self.original, re.S).group()
         self.assertEqual(self.original.count(block), 1)
-        self.assertEqual(self.rendered, self.original.replace(block, ""))
+        expected = self.original.replace(block, "")
+        start = "      RCPT_DOMAIN=\n"
+        end = '        "${SMTP_VERBOSE}"'
+        self.assertTrue(self.rendered.startswith(expected[:expected.index(start)]))
+        self.assertTrue(self.rendered.endswith(expected[expected.index(end):]))
         self.assertIn("verified", run(*self.base, IMAGE, "/bin/bash", "/adapter.sh", "--check"))
         run(*self.base, ROLLBACK, "/bin/bash", "-n", "/watchdog.sh")
         run(*self.base, ROLLBACK, "/bin/bash", "-c", "! bash /adapter.sh --check")
         self.assertIn("/usr/lib/mailcow/check_dns.sh", self.rendered)
         self.assertIn("-f /etc/my.cnf.d/client.cnf", self.rendered)
         self.assertIn('"${DBV_NOW}" != "${DB_VERSION}"', self.rendered)
+
+    def notify(self, recipients, enabled="y", fail=False):
+        # Run the real notification function with command doubles, never the workers.
+        function = self.rendered.split("function notify_error()", 1)[1].split("get_container_ip()", 1)[0]
+        fixture = r"""
+log_msg() { echo "LOG:$*"; }
+dig() { [[ ${2,,} != local.test && $2 != missing.test ]] && echo '10 mx.remote.test.'; }
+curl() { echo WEBHOOK; }
+timeout() {
+  if [[ $2 == redis-cli ]]; then
+    [[ $REDISCLI_AUTH == fixture && $* != *fixture* && $* == *"HGET DOMAIN_MAP "* ]] || exit 6
+    case ${!#} in
+      local.test) echo 1 ;;
+      outage.test) return 124 ;;
+    esac
+    return 0
+  fi
+  [[ $1 == 10s && $2 == ./smtp-cli ]] || exit 7
+  local server=direct recipient
+  for arg in "$@"; do
+    case "$arg" in
+      --server=*) server=${arg#*=} ;;
+      --to=*) recipient=${arg#*=} ;;
+    esac
+  done
+  echo "SEND:$recipient:$server"
+  [[ $FAIL == y ]] && return 0
+  return 1
+}
+notify_error watchdog-mailcow "Startup fixture"
+"""
+        env = {"WATCHDOG_NOTIFY_EMAIL": recipients, "WATCHDOG_NOTIFY_LOCAL_POSTFIX": enabled,
+               "REDISPASS": "fixture", "WATCHDOG_NOTIFY_WEBHOOK": "https://example.invalid",
+               "WATCHDOG_NOTIFY_WEBHOOK_BODY": "{}", "FAIL": "y" if fail else "n"}
+        args = [arg for key, value in env.items() for arg in ("-e", key + "=" + value)]
+        return run(*self.base, "-i", *args, IMAGE, "/bin/bash", "-s",
+                   input="function notify_error()" + function + fixture)
+
+    def test_mixed_recipients_do_not_share_routes_or_require_public_mx_for_local_mail(self):
+        out = self.notify("a@LOCAL.test,b@remote.test,c@missing.test,d@local.test")
+        self.assertEqual(re.findall(r"^SEND:(.*)$", out, re.M),
+                         ["a@LOCAL.test:postfix-mailcow:25", "b@remote.test:direct",
+                          "d@local.test:postfix-mailcow:25"])
+        self.assertIn("Cannot determine MX for c@missing.test", out)
+        self.assertEqual(out.count("Sent notification email"), 3)
+        self.assertEqual(out.count("WEBHOOK"), 1)
+
+    def test_map_timeout_opt_out_and_smtp_rejection(self):
+        self.assertIn("SEND:a@outage.test:direct", self.notify("a@outage.test"))
+        self.assertIn("SEND:a@remote.test:direct", self.notify("a@remote.test", enabled="n"))
+        self.assertIn("Cannot determine MX", self.notify("a@local.test", enabled="n"))
+        out = self.notify("a@local.test", fail=True)
+        self.assertEqual(out.count("SEND:"), 1)
+        self.assertIn("Error while sending notification email", out)
+        self.assertNotIn("Sent notification email", out)
+        self.assertIn("WEBHOOK", out)
 
     def test_worker_parity_failure_dispatch_and_retry(self):
         # Run only the registration loops. Never execute a probe or the restart consumer.

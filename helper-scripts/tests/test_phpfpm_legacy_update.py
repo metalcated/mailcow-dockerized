@@ -50,7 +50,7 @@ def baseline(path):
 
 
 def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=None, redis_image=None, unbound_image=None, rspamd_image=None, dockerapi_image=None, olefy_image=None,
-            watchdog_image=None, watchdog_script=None):
+            watchdog_image=None, watchdog_script=None, watchdog_local_postfix=None):
     env = os.environ.copy()
     env.pop("PHPFPM_IMAGE", None)
     env.pop("NGINX_IMAGE", None)
@@ -63,6 +63,7 @@ def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=N
     env.pop("OLEFY_IMAGE", None)
     env.pop("WATCHDOG_IMAGE", None)
     env.pop("WATCHDOG_SCRIPT", None)
+    env.pop("WATCHDOG_NOTIFY_LOCAL_POSTFIX", None)
     env.pop("COMPOSE_FILE", None)
     env.update({
         "TZ": "America/New_York", "DBNAME": "fixture", "DBUSER": "fixture",
@@ -92,6 +93,8 @@ def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=N
         env["WATCHDOG_IMAGE"] = watchdog_image
     if watchdog_script is not None:
         env["WATCHDOG_SCRIPT"] = watchdog_script
+    if watchdog_local_postfix is not None:
+        env["WATCHDOG_NOTIFY_LOCAL_POSTFIX"] = watchdog_local_postfix
     return json.loads(run(
         "docker", "compose", "--env-file", os.devnull,
         "--project-directory", str(ROOT), "-f", "-", "config", "--format", "json",

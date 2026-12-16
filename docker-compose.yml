@@ -518,6 +518,8 @@ services:
         - SKIP_OLEFY=n
         - USE_WATCHDOG=${USE_WATCHDOG:-n}
         - WATCHDOG_NOTIFY_EMAIL=${WATCHDOG_NOTIFY_EMAIL:-}
+        # Route hosted recipients internally. Set to n for upstream direct MX delivery.
+        - WATCHDOG_NOTIFY_LOCAL_POSTFIX=${WATCHDOG_NOTIFY_LOCAL_POSTFIX:-y}
         - WATCHDOG_NOTIFY_BAN=${WATCHDOG_NOTIFY_BAN:-y}
         - WATCHDOG_NOTIFY_START=${WATCHDOG_NOTIFY_START:-y}
         - WATCHDOG_SUBJECT=${WATCHDOG_SUBJECT:-Watchdog ALERT}
