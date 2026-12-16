@@ -1,25 +1,13 @@
 #!/bin/bash
-catch_non_zero() {
-  CMD=${1}
-  ${CMD} > /dev/null
-  EC=$?
-  if [ ${EC} -ne 0 ]; then
-    echo "Command ${CMD} failed to execute, exit code was ${EC}"
-  fi
-}
-source /source_env.sh
-# Do not attempt to write to slave
-if [[ ! -z ${REDIS_SLAVEOF_IP} ]]; then
-  REDIS_CMDLINE="redis-cli -h ${REDIS_SLAVEOF_IP} -p ${REDIS_SLAVEOF_PORT} -a ${REDISPASS} --no-auth-warning"
-else
-  REDIS_CMDLINE="redis-cli -h redis -p 6379 -a ${REDISPASS} --no-auth-warning"
+# Ofelia's docker exec and gosu preserve the container environment.
+host=redis
+port=6379
+if [[ -n ${REDIS_SLAVEOF_IP} ]]; then
+  host=$REDIS_SLAVEOF_IP
+  port=$REDIS_SLAVEOF_PORT
 fi
-catch_non_zero "${REDIS_CMDLINE} LTRIM ACME_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM POSTFIX_MAILLOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM DOVECOT_MAILLOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM SOGO_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM NETFILTER_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM AUTODISCOVER_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM API_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM RL_LOG 0 ${LOG_LINES}"
-catch_non_zero "${REDIS_CMDLINE} LTRIM WATCHDOG_LOG 0 ${LOG_LINES}"
+for key in ACME_LOG POSTFIX_MAILLOG DOVECOT_MAILLOG SOGO_LOG NETFILTER_LOG \
+           AUTODISCOVER_LOG API_LOG RL_LOG WATCHDOG_LOG CRON_LOG; do
+  REDISCLI_AUTH="$REDISPASS" redis-cli -e -h "$host" -p "$port" LTRIM "$key" 0 "$LOG_LINES" >/dev/null 2>&1 ||
+    printf 'Redis LTRIM %s failed (exit %d)\n' "$key" "$?" >&2
+done
