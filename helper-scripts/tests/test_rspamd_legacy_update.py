@@ -13,7 +13,9 @@ import time
 import unittest
 import uuid
 
+from olefy_fixture import clean_docx
 from test_clamd_legacy_update import IMAGE as CLAMD
+from test_olefy_legacy_update import IMAGE as OLEFY
 from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
 
 BASELINE = "be4417db"
@@ -21,7 +23,6 @@ IMAGE = "ghcr.io/mailcow/rspamd:4.2.3-2@sha256:11c3c1c7290f6946781cf65185340ecb0
 OLD_IMAGE = "ghcr.io/mailcow/rspamd:4.2.1-1@sha256:6e7375761b6234cf6db6d462dc3f68f121401e9e6b75d7889ec0b22a62f64b4c"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/rspamd:3.14.3-1"
 REDIS = "redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2"
-OLEFY = "ghcr.io/mailcow/olefy:1.15@sha256:cec980cddf162594f5f1a7b575ae95c0f17f0c42febcfac94a478eca2d2bfd9e"
 
 # Copy the same mounted configuration onto the image's own versioned defaults.
 BOOTSTRAP = r'''
@@ -86,6 +87,23 @@ assert(expand_footer('', fields) == '')
 
 @unittest.skipUnless(os.getenv("MAILCOW_TEST_RSPAMD_RUNTIME") == "1", "Enable isolated Rspamd mail fixtures")
 class RspamdRuntimeTests(unittest.TestCase):
+    def check_office_scan(self, name, olefy):
+        message = EmailMessage(policy=policy.SMTP)
+        message["From"] = "sender@example.test"
+        message["To"] = "receiver@example.test"
+        message["Subject"] = "Office scan fixture"
+        message.set_content("Clean Word document attached.")
+        message.add_attachment(clean_docx(), maintype="application",
+                               subtype="vnd.openxmlformats-officedocument.wordprocessingml.document",
+                               filename="fixture.docx")
+        report = json.loads(run("docker", "exec", "-i", name, "rspamc", "-h", "127.0.0.1:11333",
+                                "-j", "--settings", '{"symbols_enabled":["OLETOOLS_CHECK","OLETOOLS","MIME_TRACE"]}',
+                                input=message.as_string()))
+        self.assertEqual(report["action"], "no action", report)
+        self.assertFalse(any(key.startswith("OLETOOLS") for key in report["symbols"]), report)
+        # A clean result alone does not prove that Rspamd called the scanner.
+        self.assertIn("OpenXML", run("docker", "logs", olefy))
+
     def check_signed_attachment(self, name):
         message = EmailMessage(policy=policy.SMTP)
         message["From"] = "fixture@example.test"
@@ -166,6 +184,7 @@ echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
                         self.assertEqual(dbl["rbl"], "fixture.dbl.dq.spamhaus.net")
                         self.assertIn("content_urls", dbl["checks"])
                         self.assertEqual(dbl["returncodes"]["DBL_PHISH"], "127.0.1.4")
+                        self.check_office_scan(name, olefy)
                     self.check_signed_attachment(name)
                     settings = '{"symbols_enabled":["MOO_FOOTER","MAILCOW_AUTH"]}'
                     for subtype, encoding, body, reply in (

@@ -23,7 +23,7 @@ class DockerApiScopeTests(unittest.TestCase):
 
     def test_december_image_only_rollback_and_retry(self):
         before = compose(run("git", "show", "c6cdabdb:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "9a5490a4:docker-compose.yml")
         service = before["services"]["dockerapi-mailcow"]
         self.assertEqual(service["image"], OLD_IMAGE)
         self.assertNotIn("ports", service)
