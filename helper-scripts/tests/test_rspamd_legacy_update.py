@@ -1,7 +1,8 @@
-"""Rspamd 3-to-4 mail fixtures on a disposable internal Docker network."""
+"""Rspamd upgrade and rollback fixtures on a disposable internal Docker network."""
 
 import email
 from email import policy
+from email.message import EmailMessage
 import json
 import os
 from pathlib import Path
@@ -16,8 +17,9 @@ from test_clamd_legacy_update import IMAGE as CLAMD
 from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
 
 BASELINE = "be4417db"
-IMAGE = "ghcr.io/mailcow/rspamd:4.2.1-1@sha256:6e7375761b6234cf6db6d462dc3f68f121401e9e6b75d7889ec0b22a62f64b4c"
-OLD_IMAGE = "ghcr.io/mailcow/rspamd:3.14.3-1"
+IMAGE = "ghcr.io/mailcow/rspamd:4.2.3-2@sha256:11c3c1c7290f6946781cf65185340ecb088e4aa01107a526a4f5955839d5d67e"
+OLD_IMAGE = "ghcr.io/mailcow/rspamd:4.2.1-1@sha256:6e7375761b6234cf6db6d462dc3f68f121401e9e6b75d7889ec0b22a62f64b4c"
+OCTOBER_ROLLBACK = "ghcr.io/mailcow/rspamd:3.14.3-1"
 REDIS = "redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2"
 OLEFY = "ghcr.io/mailcow/olefy:1.15@sha256:cec980cddf162594f5f1a7b575ae95c0f17f0c42febcfac94a478eca2d2bfd9e"
 
@@ -27,6 +29,9 @@ for item in custom override.d local.d plugins.d lua rspamd.conf.local rspamd.con
   cp -a /fixture/$item /etc/rspamd/
 done
 ln -sf /usr/lib/$(uname -m)-linux-gnu/liblua5.1-cjson.so.0.0.0 /usr/lib/rspamd/cjson.so
+# Render just the image's DQS heredoc, without running its Redis setup.
+sed -n '/cat <<EOF > .*dqs-rbl.conf$/,/^EOF$/p' /docker-entrypoint.sh | SPAMHAUS_DQS_KEY=fixture bash -e
+test -s /etc/rspamd/custom/dqs-rbl.conf
 rspamadm configtest
 exec rspamd -f -u _rspamd -g _rspamd
 '''
@@ -57,9 +62,18 @@ assert(expand_footer('', fields) == '')
         before = compose(run("git", "show", BASELINE + ":docker-compose.yml"))
         source = run("git", "show", "cb14bf54:docker-compose.yml")
         after = compose(source)
-        before["services"]["rspamd-mailcow"]["image"] = IMAGE
+        before["services"]["rspamd-mailcow"]["image"] = OLD_IMAGE
         self.assertEqual(before, after)
-        self.assertEqual(compose(source, rspamd_image=OLD_IMAGE)["services"]["rspamd-mailcow"]["image"], OLD_IMAGE)
+        self.assertEqual(compose(source, rspamd_image=OCTOBER_ROLLBACK)["services"]["rspamd-mailcow"]["image"], OCTOBER_ROLLBACK)
+
+    def test_december_image_only_rollback_and_retry(self):
+        before = compose(run("git", "show", "e73daa6f:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        self.assertEqual(before["services"]["rspamd-mailcow"]["image"], OLD_IMAGE)
+        self.assertEqual(compose(source, rspamd_image=OLD_IMAGE), before)
+        before["services"]["rspamd-mailcow"]["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, rspamd_image=""), before)
 
     def test_footer_change_and_held_paths(self):
         source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()
@@ -72,6 +86,24 @@ assert(expand_footer('', fields) == '')
 
 @unittest.skipUnless(os.getenv("MAILCOW_TEST_RSPAMD_RUNTIME") == "1", "Enable isolated Rspamd mail fixtures")
 class RspamdRuntimeTests(unittest.TestCase):
+    def check_signed_attachment(self, name):
+        message = EmailMessage(policy=policy.SMTP)
+        message["From"] = "fixture@example.test"
+        message["To"] = "receiver@example.test"
+        message["Subject"] = "Multipart fixture"
+        message.set_content("Body before the footer.")
+        payload = bytes(range(256))
+        message.add_attachment(payload, maintype="application", subtype="octet-stream", filename="sample.bin")
+        output = run("docker", "exec", "-i", name, "rspamc", "-h", "127.0.0.1:11333",
+                     "-u", message["From"], "-F", message["From"], "-r", message["To"],
+                     "--settings", '{"symbols_enabled":["MOO_FOOTER","MAILCOW_AUTH","DKIM_SIGNED"]}',
+                     "-m", input=message.as_string())
+        parsed = email.message_from_string(output, policy=policy.default)
+        self.assertIn("Fixture footer fixture@example.test", parsed.get_body().get_content())
+        self.assertEqual([part.get_content() for part in parsed.iter_attachments()], [payload])
+        self.assertIn("d=example.test", parsed.get("DKIM-Signature", ""))
+        self.assertIn("s=fixture", parsed["DKIM-Signature"])
+
     def test_old_and_new_mail_and_footer(self):
         prefix = "mailcow-rspamd-fixture-" + uuid.uuid4().hex[:10]
         network = prefix + "-net"
@@ -89,6 +121,10 @@ echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
                 redis = prefix + "-redis"
                 containers.append(redis)
                 run("docker", "run", "-d", "--name", redis, "--tmpfs", "/data", "--network", network, "--network-alias", "redis", "--network-alias", "redis-mailcow", REDIS, "redis-server", "--save", "", "--appendonly", "no")
+                key = run("openssl", "genrsa", "2048")
+                run("docker", "exec", "-i", redis, "redis-cli", "-x", "HSET",
+                    "DKIM_PRIV_KEYS", "fixture.example.test", input=key)
+                run("docker", "exec", redis, "redis-cli", "HSET", "DKIM_SELECTORS", "example.test", "fixture")
                 php = prefix + "-http"
                 containers.append(php)
                 run("docker", "run", "-d", "--name", php, "--network", network, "--network-alias", "nginx", "--mount", "type=bind,src={},dst=/fixture,readonly".format(fixture), "--entrypoint", "php", PHP, "-S", "0.0.0.0:8081", "/fixture/router.php")
@@ -124,6 +160,13 @@ echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
                     else:
                         logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
                         self.fail(logs.stdout + logs.stderr)
+                    if image == IMAGE:
+                        rbl = json.loads(run("docker", "exec", name, "rspamadm", "configdump", "-j", "rbl"))
+                        dbl = rbl["rbls"]["DBL"]
+                        self.assertEqual(dbl["rbl"], "fixture.dbl.dq.spamhaus.net")
+                        self.assertIn("content_urls", dbl["checks"])
+                        self.assertEqual(dbl["returncodes"]["DBL_PHISH"], "127.0.1.4")
+                    self.check_signed_attachment(name)
                     settings = '{"symbols_enabled":["MOO_FOOTER","MAILCOW_AUTH"]}'
                     for subtype, encoding, body, reply in (
                         ("plain", "7bit", "Plain fixture text.", False),

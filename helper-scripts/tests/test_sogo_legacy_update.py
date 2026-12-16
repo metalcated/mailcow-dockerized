@@ -52,7 +52,7 @@ class SogoComposeTests(unittest.TestCase):
 
     def test_december_image_and_legacy_schema_only(self):
         before = compose(run("git", "show", "c9bfd60d:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "e73daa6f:docker-compose.yml")
         service = before["services"]["sogo-mailcow"]
         self.assertEqual(service["image"], OLD_IMAGE)
         schema = re.findall(r'\$db_version\s*=\s*"([^"]+)";',
