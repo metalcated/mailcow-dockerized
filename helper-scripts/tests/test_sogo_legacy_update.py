@@ -25,10 +25,15 @@ STAGE = "4d1a89d2"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/sogo:5.12.9-1"
 OLD_IMAGE = "ghcr.io/mailcow/sogo:5.12.12-1@sha256:dddbb48cbfbd0dd984953fd69e45ed3b33d157665f0ac3df9c0237876ebe8ae0"
 IMAGE = "ghcr.io/mailcow/sogo:5.12.13-1@sha256:f6b085494f4582ec069f529d9dd367c0d61134576bbf6bfe4103a5f97671901f"
+SECURITY_IMAGE = "ghcr.io/mailcow/sogo:5.12.14-1@sha256:38a7243e4b2c43fb48c67150cf1458bc7e3038c4135799bff1b857ef9d8ebab9"
 ASSETS = {
     "custom-theme.js": "js/theme.js",
     "custom-sogo.js": "js/custom-sogo.js",
     "theme-default.css": "css/theme-default.css",
+    "custom-favicon.ico": "img/sogo.ico",
+    "custom-shortlogo.svg": "img/sogo-compact.svg",
+    "custom-fulllogo.svg": "img/sogo-full.svg",
+    "custom-fulllogo.png": "img/sogo-logo.png",
 }
 
 
@@ -61,6 +66,16 @@ class SogoComposeTests(unittest.TestCase):
         service["environment"]["DB_VERSION"] = schema[0]
         self.assertEqual(compose(source, sogo_image=OLD_IMAGE), before)
         service["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, sogo_image=""), before)
+
+    def test_security_update_changes_only_image_and_rolls_back(self):
+        before = compose(run("git", "show", "e226392e:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        service = before["services"]["sogo-mailcow"]
+        self.assertEqual(service["image"], IMAGE)
+        self.assertEqual(compose(source, sogo_image=IMAGE), before)
+        service["image"] = SECURITY_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, sogo_image=""), before)
 
@@ -140,10 +155,13 @@ class SogoRuntimeTests(unittest.TestCase):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             raise
 
-    def test_only_schema_wait_changes_in_packaged_startup(self):
+    def test_entrypoint_and_supervisor_unchanged(self):
         script = "sha256sum /docker-entrypoint.sh /etc/supervisor/supervisord.conf"
-        self.assertEqual(self.container(OLD_IMAGE, ["-ec", script]),
-                         self.container(IMAGE, ["-ec", script]))
+        expected = self.container(OLD_IMAGE, ["-ec", script])
+        for image in (IMAGE, SECURITY_IMAGE):
+            self.assertEqual(self.container(image, ["-ec", script]), expected)
+
+    def test_only_schema_wait_changes_in_51213_bootstrap(self):
         def bootstrap_parts(image):
             script = self.container(image, ["-ec", "cat /bootstrap-sogo.sh"])
             start, wait = script.split("# Wait for updated schema", 1)
@@ -153,16 +171,26 @@ class SogoRuntimeTests(unittest.TestCase):
         new, wait = bootstrap_parts(IMAGE)
         self.assertEqual(old, new)
         self.assertIn('while [[ "${DBV_NOW}" != "${DB_VERSION}" ]]', wait)
-        report = self.container(IMAGE, ["-ec", """
+
+    def test_december_runtime_and_theme_hooks(self):
+        script = """
             bash -n /bootstrap-sogo.sh
+            grep -Fq 'while [[ "${DBV_NOW}" != "${DB_VERSION}" ]]' /bootstrap-sogo.sh
             test -d /usr/local/lib/GNUstep/SOGo/ActiveSync.SOGo
+            frame=/usr/local/lib/GNUstep/SOGo/Templates/UIxPageFrame.wox
+            grep -Fq 'css/theme-default.css' "$frame"
+            grep -Fq 'list="additionalJSFiles"' "$frame"
+            grep -Fq 'list="systemAdditionalJSFiles"' "$frame"
             test -x /usr/sbin/sogo-tool
             test -x /usr/sbin/sogo-ealarms-notify
             ldd /usr/local/sbin/sogod > /tmp/sogo-libraries
-            ! grep -q 'not found' /tmp/sogo-libraries
-            grep -aom1 '5[.]12[.]13' /usr/local/sbin/sogod /usr/local/lib/sogo/libSOGo.so.5
-        """])
-        self.assertIn("5.12.13", report)
+            if grep -q 'not found' /tmp/sogo-libraries; then exit 1; fi
+            grep -aFom1 "$1" /usr/local/sbin/sogod /usr/local/lib/sogo/libSOGo.so.5
+        """
+        for image, version in ((IMAGE, "5.12.13"), (SECURITY_IMAGE, "5.12.14")):
+            with self.subTest(version=version):
+                report = self.container(image, ["-ec", script, "check", version])
+                self.assertIn(version, report)
 
     def test_ldap_adapter_preserves_template_and_rejects_missing_arguments(self):
         with tempfile.TemporaryDirectory(prefix="mailcow-ldap-fixture-") as directory:
@@ -170,10 +198,10 @@ class SogoRuntimeTests(unittest.TestCase):
             template.write_text('<dict><key>domain</key><string>${line}</string><key>gal</key><string>${gal}</string></dict>\n')
             mounts = [(template, "/etc/sogo/plist_ldap"),
                       (ROOT / "data/conf/sogo/plist_ldap.sh", "/etc/sogo/plist_ldap.sh")]
-            output = self.container(IMAGE, ["/etc/sogo/plist_ldap.sh", "example.test", "YES"], mounts)
+            output = self.container(SECURITY_IMAGE, ["/etc/sogo/plist_ldap.sh", "example.test", "YES"], mounts)
             value = plistlib.loads(('<?xml version="1.0"?><plist version="1.0">' + output + '</plist>').encode())
             self.assertEqual(value, {"domain": "example.test", "gal": "YES"})
-            self.container(IMAGE, ["-ec", "if /etc/sogo/plist_ldap.sh; then exit 1; fi"], mounts)
+            self.container(SECURITY_IMAGE, ["-ec", "if /etc/sogo/plist_ldap.sh; then exit 1; fi"], mounts)
 
     def startup_fixture(self, image, master="y"):
         with tempfile.TemporaryDirectory(prefix="mailcow-sogo-fixture-") as directory:
@@ -191,8 +219,22 @@ case "$*" in
 esac
 """,
                 "gosu": """#!/bin/sh
+# Exercise the real privilege drop for plist creation, intercept only the daemon.
+case "$1:$2" in
+  sogo:mkdir|sogo:install) exec /usr/local/bin/gosu "$@" ;;
+esac
 test "$*" = 'sogo /usr/sbin/sogod' || exit 1
-python3 -c 'import json,base64,hashlib; from pathlib import Path; print(json.dumps({"plist":base64.b64encode(Path("/var/lib/sogo/GNUstep/Defaults/sogod.plist").read_bytes()).decode(),"queries":Path("/tmp/sogo-queries").read_text(),"assets":{p:hashlib.sha256(Path("/sogo_web/WebServerResources/"+p).read_bytes()).hexdigest() for p in ["js/theme.js","js/custom-sogo.js","css/theme-default.css"]}}))'
+test "$(stat -c '%U:%G %a' /var/lib/sogo/GNUstep/Defaults/sogod.plist)" = "sogo:sogo 600" || exit 1
+python3 - <<'PY'
+import base64, hashlib, json, os
+from pathlib import Path
+web = Path("/sogo_web/WebServerResources")
+print(json.dumps({
+    "plist": base64.b64encode(Path("/var/lib/sogo/GNUstep/Defaults/sogod.plist").read_bytes()).decode(),
+    "queries": Path("/tmp/sogo-queries").read_text(),
+    "assets": {p: hashlib.sha256((web / p).read_bytes()).hexdigest() for p in os.environ["FIXTURE_ASSETS"].split()},
+}))
+PY
 """,
             }
             for name, content in stubs.items():
@@ -206,6 +248,7 @@ python3 -c 'import json,base64,hashlib; from pathlib import Path; print(json.dum
                     mounts.append((mount["source"], mount["target"]))
             output = self.container(service["image"], ["-ec", "mkdir -p /sogo_web /sogo_backup; exec timeout 30 bash /bootstrap-sogo.sh"], mounts, [
                 "DB_VERSION=" + service["environment"]["DB_VERSION"],
+                "FIXTURE_ASSETS=" + " ".join(ASSETS.values()),
                 "PATH=/fixture/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "DBUSER=fixture", "DBPASS=fixture-only", "DBNAME=fixture", "MASTER=" + master,
                 "IPV4_NETWORK=172.22.1", "MAILCOW_PASS_SCHEME=BLF-CRYPT", "TZ=America/New_York",
@@ -216,10 +259,12 @@ python3 -c 'import json,base64,hashlib; from pathlib import Path; print(json.dum
 
     def test_generated_profile_and_copied_theme_match_previous_image(self):
         old = self.startup_fixture(OLD_IMAGE)
-        new = self.startup_fixture(IMAGE)
-        for value in (old, new):
+        previous = self.startup_fixture(IMAGE)
+        new = self.startup_fixture(SECURITY_IMAGE)
+        for value in (old, previous, new):
             self.assertTrue(value["plist"].pop("SOGoEncryptionKey"))
-        self.assertEqual(old, new)
+        self.assertEqual(old, previous)
+        self.assertEqual(previous, new)
         profile = new["plist"]
         self.assertEqual(profile["SOGoTrustProxyAuthentication"], "YES")
         self.assertIn("172.22.1.250:143", profile["SOGoIMAPServer"])
@@ -230,7 +275,7 @@ python3 -c 'import json,base64,hashlib; from pathlib import Path; print(json.dum
             self.assertEqual(new["assets"][target], hashlib.sha256((ROOT / "data/conf/sogo" / source).read_bytes()).hexdigest())
 
     def test_replica_startup_does_not_drop_trigger(self):
-        replica = self.startup_fixture(IMAGE, master="n")
+        replica = self.startup_fixture(SECURITY_IMAGE, master="n")
         self.assertNotIn("DROP TRIGGER", replica["queries"])
 
 

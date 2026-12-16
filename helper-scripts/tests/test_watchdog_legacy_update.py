@@ -9,6 +9,7 @@ import unittest
 from test_phpfpm_legacy_update import ROOT, compose, run
 
 BASELINE = "3fa94cef"
+STAGE = "e226392e"
 IMAGE = "ghcr.io/mailcow/watchdog:2.13@sha256:0eccc183c4aec13faed8fb335128443b9353574029cee4ec2464dddfad24c727"
 ROLLBACK = "ghcr.io/mailcow/watchdog@sha256:58220cf0870e4c17cb035832809f8f0fca56ddb2fb74e5a12c7961eefef837b5"
 ADAPTER = "data/Dockerfiles/watchdog/legacy-entrypoint.sh"
@@ -17,7 +18,7 @@ SERVICE = "watchdog-mailcow"
 
 class WatchdogScopeTests(unittest.TestCase):
     def test_watchdog_only_and_rollback(self):
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", STAGE + ":docker-compose.yml")
         before = compose(run("git", "show", BASELINE + ":docker-compose.yml"))
         after = compose(source)
         self.assertEqual(compose(source, watchdog_image="", watchdog_script=""), after)
@@ -47,7 +48,7 @@ class WatchdogScopeTests(unittest.TestCase):
 
     def test_only_local_notification_switch_added_and_can_be_disabled(self):
         before = compose(run("git", "show", "10f54996:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", STAGE + ":docker-compose.yml")
         for override, value in ((None, "y"), ("n", "n")):
             after = compose(source, watchdog_local_postfix=override)
             self.assertEqual(after["services"][SERVICE]["environment"].pop("WATCHDOG_NOTIFY_LOCAL_POSTFIX"), value)
