@@ -12,6 +12,15 @@ $is_internal_auth = (($_SERVER['SOGO_AUTH_INTERNAL'] ?? '') === '1');
 
 // validate credentials for basic auth requests
 if ($is_internal_auth && isset($_SERVER['PHP_AUTH_USER'])) {
+  // Only /sogo-auth-verify on the private listener replaces X-Real-IP with
+  // Nginx's resolved client address. Set it before session and login checks.
+  $client_ip = $_SERVER['HTTP_X_REAL_IP'] ?? '';
+  if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || !filter_var($client_ip, FILTER_VALIDATE_IP)) {
+    http_response_code(401);
+    exit('Invalid login');
+  }
+  $_SERVER['REMOTE_ADDR'] = $client_ip;
+
   // load prerequisites only when required
   require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/prerequisites.inc.php';
   $username = $_SERVER['PHP_AUTH_USER'];
