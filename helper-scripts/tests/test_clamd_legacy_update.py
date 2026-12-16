@@ -15,8 +15,9 @@ from test_phpfpm_legacy_update import ROOT, compose, run
 
 BASELINE = "4d1a89d2"
 STAGE = "2a8e8973"
-OLD_IMAGE = "ghcr.io/mailcow/clamd:1.71"
-IMAGE = "ghcr.io/mailcow/clamd:1.4.6-1@sha256:0d512b3a179c5f97e6f3132d1f88d9ec72c456fc6f7ba32a664ed4327fbd1436"
+OCTOBER_ROLLBACK = "ghcr.io/mailcow/clamd:1.71"
+OLD_IMAGE = "ghcr.io/mailcow/clamd:1.4.6-1@sha256:0d512b3a179c5f97e6f3132d1f88d9ec72c456fc6f7ba32a664ed4327fbd1436"
+IMAGE = "ghcr.io/mailcow/clamd:1.4.7-1@sha256:95d176cb4c066490433a58637ed48eb54915bacae0d3814c0fd93fba29da571d"
 DOC = ROOT / "helper-scripts/maintenance/2026-10-clamd.md"
 
 
@@ -24,16 +25,25 @@ class ClamdComposeTests(unittest.TestCase):
     def test_only_clamd_image_changes(self):
         old = compose(run("git", "show", BASELINE + ":docker-compose.yml"))
         new = compose(run("git", "show", STAGE + ":docker-compose.yml"))
-        self.assertEqual(old["services"]["clamd-mailcow"].pop("image"), OLD_IMAGE)
-        self.assertEqual(new["services"]["clamd-mailcow"].pop("image"), IMAGE)
+        self.assertEqual(old["services"]["clamd-mailcow"].pop("image"), OCTOBER_ROLLBACK)
+        self.assertEqual(new["services"]["clamd-mailcow"].pop("image"), OLD_IMAGE)
         self.assertEqual(old, new)
 
     def test_rollback_override_and_retry(self):
         source = run("git", "show", STAGE + ":docker-compose.yml")
         expected = compose(source)
-        expected["services"]["clamd-mailcow"]["image"] = OLD_IMAGE
-        self.assertEqual(compose(source, clamd_image=OLD_IMAGE), expected)
+        expected["services"]["clamd-mailcow"]["image"] = OCTOBER_ROLLBACK
+        self.assertEqual(compose(source, clamd_image=OCTOBER_ROLLBACK), expected)
         self.assertEqual(compose(source, clamd_image=""), compose(source))
+
+    def test_december_image_only_rollback_and_retry(self):
+        before = compose(run("git", "show", "c7b72320:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        self.assertEqual(before["services"]["clamd-mailcow"]["image"], OLD_IMAGE)
+        self.assertEqual(compose(source, clamd_image=OLD_IMAGE), before)
+        before["services"]["clamd-mailcow"]["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, clamd_image=""), before)
 
     def test_scan_policy_authentication_and_schema_are_unchanged(self):
         for path in (
@@ -71,9 +81,9 @@ class ClamdRuntimeTests(unittest.TestCase):
         return run(*args, "--entrypoint", "bash", image, "-euc", script)
 
     def test_packaged_startup_and_healthcheck_match(self):
-        script = "sha256sum /clamd.sh /usr/local/bin/clamdcheck.sh"
+        script = "sha256sum /clamd.sh /healthcheck.sh /usr/local/bin/clamdcheck.sh"
         self.assertEqual(self.container(OLD_IMAGE, script), self.container(IMAGE, script))
-        self.assertIn("ClamAV 1.4.6", self.container(IMAGE, "clamd -V; clamconf -n >/dev/null; bash -n /clamd.sh"))
+        self.assertIn("ClamAV 1.4.7", self.container(IMAGE, "clamd -V; clamconf -n >/dev/null; bash -n /clamd.sh"))
 
     def test_exact_documented_preflight(self):
         checks = [line.strip() for line in DOC.read_text().splitlines()
@@ -121,8 +131,9 @@ class ClamdRuntimeTests(unittest.TestCase):
             args = ["docker", "run", "--rm", "--pull=never", "--network", network]
             if os.getenv("MAILCOW_TEST_PLATFORM"):
                 args += ["--platform", os.environ["MAILCOW_TEST_PLATFORM"]]
+            services = compose((ROOT / "docker-compose.yml").read_text())["services"]
             output = run(*args, "--entrypoint", command[0],
-                         "ghcr.io/mailcow/rspamd:3.14.3-1", *command[1:])
+                         services["rspamd-mailcow"]["image"], *command[1:])
             self.assertIn("Rspamd to ClamAV: PONG", output)
         finally:
             subprocess.run(["docker", "stop", "--time", "1", name],

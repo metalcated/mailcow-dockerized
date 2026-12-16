@@ -12,13 +12,13 @@ import time
 import unittest
 import uuid
 
+from test_clamd_legacy_update import IMAGE as CLAMD
 from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
 
 BASELINE = "be4417db"
 IMAGE = "ghcr.io/mailcow/rspamd:4.2.1-1@sha256:6e7375761b6234cf6db6d462dc3f68f121401e9e6b75d7889ec0b22a62f64b4c"
 OLD_IMAGE = "ghcr.io/mailcow/rspamd:3.14.3-1"
 REDIS = "redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2"
-CLAMD = "ghcr.io/mailcow/clamd:1.4.6-1@sha256:0d512b3a179c5f97e6f3132d1f88d9ec72c456fc6f7ba32a664ed4327fbd1436"
 OLEFY = "ghcr.io/mailcow/olefy:1.15@sha256:cec980cddf162594f5f1a7b575ae95c0f17f0c42febcfac94a478eca2d2bfd9e"
 
 # Copy the same mounted configuration onto the image's own versioned defaults.

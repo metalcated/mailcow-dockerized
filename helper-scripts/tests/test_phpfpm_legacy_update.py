@@ -126,7 +126,7 @@ class ComposeRegressionTests(unittest.TestCase):
 
     def test_december_image_only_rollback_and_retry(self):
         before = compose(run("git", "show", "68c06a5a:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "da904718:docker-compose.yml")
         self.assertEqual(before["services"]["php-fpm-mailcow"]["image"], OCTOBER_IMAGE)
         self.assertEqual(compose(source, image=OCTOBER_IMAGE), before)
         before["services"]["php-fpm-mailcow"]["image"] = IMAGE
