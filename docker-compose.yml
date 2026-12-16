@@ -1,7 +1,7 @@
 services:
 
     unbound-mailcow:
-      image: ${UNBOUND_IMAGE:-ghcr.io/mailcow/unbound:1.26.2-1@sha256:016bd7056ac86ef3f43ae05d38b7bfa0c59afed69ffac1eab30ea00e0850cb8b}
+      image: ${UNBOUND_IMAGE:-ghcr.io/mailcow/unbound:1.26.3-1@sha256:78ae854afe13241d780802f3f60dbe34c978e1e8c003392a60a288425d9cd724}
       environment:
         - TZ=${TZ}
         - SKIP_UNBOUND_HEALTHCHECK=${SKIP_UNBOUND_HEALTHCHECK:-n}

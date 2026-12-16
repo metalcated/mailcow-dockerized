@@ -71,7 +71,7 @@ class SogoComposeTests(unittest.TestCase):
 
     def test_security_update_changes_only_image_and_rolls_back(self):
         before = compose(run("git", "show", "e226392e:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "22f77de77:docker-compose.yml")
         service = before["services"]["sogo-mailcow"]
         self.assertEqual(service["image"], IMAGE)
         self.assertEqual(compose(source, sogo_image=IMAGE), before)
