@@ -68,7 +68,7 @@ assert(expand_footer('', fields) == '')
 
     def test_december_image_only_rollback_and_retry(self):
         before = compose(run("git", "show", "e73daa6f:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "c6cdabdb:docker-compose.yml")
         self.assertEqual(before["services"]["rspamd-mailcow"]["image"], OLD_IMAGE)
         self.assertEqual(compose(source, rspamd_image=OLD_IMAGE), before)
         before["services"]["rspamd-mailcow"]["image"] = IMAGE

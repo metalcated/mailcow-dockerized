@@ -558,7 +558,7 @@ services:
             - watchdog
 
     dockerapi-mailcow:
-      image: ${DOCKERAPI_IMAGE:-ghcr.io/mailcow/dockerapi:2.12@sha256:90d6f26eb3fb8a47696d8719b71e9159849d5b49e4ce3e48967f2dfb5a8df55a}
+      image: ${DOCKERAPI_IMAGE:-ghcr.io/mailcow/dockerapi:2.16@sha256:215ca0366a23b326f55d73bc3c25e1cbb7a57de2983146c7f36d19d6efbf4a53}
       security_opt:
         - label=disable
       restart: always
