@@ -1700,7 +1700,50 @@ function get_tfa($username = null, $id = null) {
     }
 }
 function verify_tfa_login($username, $_data) {
+  global $redis, $TFA_MAX_FAILS, $TFA_FAIL_WINDOW;
+
+  if (!is_string($username) || $username === '') return false;
   if (in_array($_SESSION['pending_mailcow_cc_role'] ?? '', ['admin', 'domainadmin'], true) && !mailcow_admin_ip_allowed()) return false;
+
+  // Reserve the attempt before verification so concurrent requests share the limit.
+  // EXPIRE NX sets the deadline once, even when a locked account retries.
+  $fails_key = 'TFA_FAILS_' . strtolower($username);
+  try {
+    $result = $redis->multi()
+      ->incr($fails_key)
+      ->expire($fails_key, $TFA_FAIL_WINDOW, 'NX')
+      ->exec();
+    if (!is_int($result[0] ?? null) || $result[0] < 1) {
+      throw new RedisException('Invalid TFA counter');
+    }
+  }
+  catch (RedisException $e) {
+    error_log('mailcow UI: Cannot check second-factor rate limit');
+    $_SESSION['return'][] = array(
+      'type' => 'danger',
+      'log' => array(__FUNCTION__, $username, '*'),
+      'msg' => 'temp_error'
+    );
+    return false;
+  }
+  if ($result[0] > $TFA_MAX_FAILS) {
+    $_SESSION['return'][] = array(
+      'type' => 'danger',
+      'log' => array(__FUNCTION__, $username, '*'),
+      'msg' => 'tfa_login_locked'
+    );
+  }
+  elseif (verify_tfa_token($username, $_data) === true) {
+    $redis->del($fails_key);
+    return true;
+  }
+  // Use the existing netfilter rule without including the supplied second factor.
+  $failure = "mailcow UI: Invalid password for " . $username . " (second factor) by " . $_SERVER['REMOTE_ADDR'];
+  error_log($failure);
+  $redis->publish("F2B_CHANNEL", $failure);
+  return false;
+}
+function verify_tfa_token($username, $_data) {
   global $pdo;
   global $yubi;
   global $u2f;
