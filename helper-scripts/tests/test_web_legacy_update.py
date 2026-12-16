@@ -9,10 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
-from test_phpfpm_legacy_update import ROOT, run
+from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, run
 
 BASELINE = "29286ab5"
-PHP = "ghcr.io/mailcow/phpfpm:8.2.35-1@sha256:f8fe320173eb99afeb3cfb65ecb3b45c92d7a56c9890a516efbcb13e5ca647fa"
 
 
 class WebScopeTests(unittest.TestCase):

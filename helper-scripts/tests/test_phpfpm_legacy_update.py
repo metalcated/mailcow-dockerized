@@ -6,6 +6,7 @@ to check the server architecture on an ARM workstation. No production services,
 Docker sockets, database volumes, secrets, or host ports are mounted in tests.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,9 +19,13 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "925ba011"
-IMAGE = (
+OCTOBER_IMAGE = (
     "ghcr.io/mailcow/phpfpm:8.2.35-1@"
     "sha256:f8fe320173eb99afeb3cfb65ecb3b45c92d7a56c9890a516efbcb13e5ca647fa"
+)
+IMAGE = (
+    "ghcr.io/mailcow/phpfpm:8.2.36-1@"
+    "sha256:a922ba78c485f658f8181a552ec009ea35d9a5f448cc13b881835ffb19e7ff9c"
 )
 ENTRYPOINT = "data/Dockerfiles/phpfpm/docker-entrypoint.sh"
 INI_DIR = ROOT / "data/conf/phpfpm/php-conf.d"
@@ -102,7 +107,7 @@ class ComposeRegressionTests(unittest.TestCase):
         new_php = after["services"].pop("php-fpm-mailcow")
         self.assertEqual(before, after)
         self.assertEqual(old_php.pop("image"), "ghcr.io/mailcow/phpfpm:8.2.29-2")
-        self.assertEqual(new_php.pop("image"), IMAGE)
+        self.assertEqual(new_php.pop("image"), OCTOBER_IMAGE)
         mounts = new_php["volumes"]
         override = next(m for m in mounts if m["target"] == "/docker-entrypoint.sh")
         self.assertEqual(override["type"], "bind")
@@ -118,6 +123,15 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertEqual(rollback, expected)
         self.assertEqual(compose(self.source, ""), self.after)
         self.assertEqual(compose(self.source), self.after)
+
+    def test_december_image_only_rollback_and_retry(self):
+        before = compose(run("git", "show", "68c06a5a:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        self.assertEqual(before["services"]["php-fpm-mailcow"]["image"], OCTOBER_IMAGE)
+        self.assertEqual(compose(source, image=OCTOBER_IMAGE), before)
+        before["services"]["php-fpm-mailcow"]["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, image=""), before)
 
     def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
         for path in (
@@ -153,8 +167,8 @@ class ComposeRegressionTests(unittest.TestCase):
         selector = r"/^ghcr[.]io\/mailcow\/phpfpm[:@]/"
         runbook = (ROOT / "helper-scripts/maintenance/2026-10-php.md").read_text()
         self.assertIn("awk '" + selector + "'", runbook)
-        images = "ghcr.io/mailcow/netfilter:1.64\n" + IMAGE + "\nredis:7.4.8-alpine\n"
-        self.assertEqual(run("awk", selector, input=images).strip(), IMAGE)
+        images = "ghcr.io/mailcow/netfilter:1.64\n" + OCTOBER_IMAGE + "\nredis:7.4.8-alpine\n"
+        self.assertEqual(run("awk", selector, input=images).strip(), OCTOBER_IMAGE)
         self.assertEqual(run("awk", selector, input="redis:7.4.8-alpine\n"), "")
 
 
@@ -196,7 +210,7 @@ class PhpRuntimeTests(unittest.TestCase):
                 'drivers' => PDO::getAvailableDrivers()
             ]);
         """))
-        self.assertEqual(values["version"], "8.2.35")
+        self.assertEqual(values["version"], "8.2.36")
         self.assertIn(values["upload_progress"], ("", "0"))
         self.assertIn("mysql", values["drivers"])
         required = {"apcu", "imagick", "mailparse", "memcached", "redis", "intl",
@@ -213,13 +227,17 @@ class PhpRuntimeTests(unittest.TestCase):
             done
         """)
 
-    def test_shipped_startup_difference_is_schema_specific(self):
+    def test_shipped_and_mounted_startup_scripts(self):
         shipped = self.container("cat", "/docker-entrypoint.sh", legacy_startup=False)
-        legacy_sql = "DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();"
-        upstream_sql = "DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP() AND permanent = 0;"
-        self.assertEqual(shipped.count(upstream_sql), 1)
-        self.assertEqual(shipped.replace(upstream_sql, legacy_sql),
-                         (ROOT / ENTRYPOINT).read_text())
+        mounted = self.container("cat", "/docker-entrypoint.sh")
+        # 2026-11b also moved API initialization out of the image entrypoint.
+        self.assertEqual(hashlib.sha256(shipped.encode()).hexdigest(),
+                         "ecffb66d3064332798a9d278ad45152a00c2c6522d5c363ff838ef24fb940520")
+        self.assertIn("AND permanent = 0", shipped)
+        self.assertNotIn("INSERT INTO api", shipped)
+        self.assertEqual(mounted, baseline(ENTRYPOINT))
+        self.assertNotIn("permanent", mounted)
+        self.assertIn("INSERT INTO api", mounted)
 
     def test_web_worker_can_read_mounted_files(self):
         self.container("sh", "-ec", """

@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_phpfpm_legacy_update import ROOT, compose, run
+from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
 
 
 BASELINE = "2a8e8973"
@@ -168,7 +168,7 @@ class RedisRuntimeTests(unittest.TestCase):
     def test_real_php_rspamd_clients_and_pubsub(self):
         name = self.start(IMAGE)
         for service, image in (
-            ("php-fpm-mailcow", "ghcr.io/mailcow/phpfpm:8.2.35-1@sha256:f8fe320173eb99afeb3cfb65ecb3b45c92d7a56c9890a516efbcb13e5ca647fa"),
+            ("php-fpm-mailcow", PHP),
             ("rspamd-mailcow", "ghcr.io/mailcow/rspamd:3.14.3-1"),
         ):
             line = next(line for line in HELPER.read_text().splitlines()

@@ -9,7 +9,7 @@ from test_phpfpm_legacy_update import ROOT, compose, run
 class MorningHandoffTests(unittest.TestCase):
     def test_only_four_followon_images_change_and_sensitive_files_stay_put(self):
         before = compose(run("git", "show", "72055a93:docker-compose.yml"))
-        after = compose((ROOT / "docker-compose.yml").read_text())
+        after = compose(run("git", "show", "7b9aef46:docker-compose.yml"))
         for name in ("unbound-mailcow", "rspamd-mailcow", "dockerapi-mailcow", "olefy-mailcow"):
             before["services"][name]["image"] = after["services"][name]["image"]
             self.assertIn("@sha256:", after["services"][name]["image"])
