@@ -1,4 +1,4 @@
-"""Nginx-only stage checks against the completed PHP source stage.
+"""Nginx-only stages: October renderer mount and December image refresh.
 
 MAILCOW_TEST_NGINX_RUNTIME=1 enables offline containers with generated fixture
 certificates. They publish no ports and mount no production configuration.
@@ -19,8 +19,9 @@ from test_phpfpm_legacy_update import ROOT, compose, run
 
 BASELINE = "5cabaf3c"
 STAGE = "f42caf12"
-OLD_IMAGE = "ghcr.io/mailcow/nginx:1.30.4-1"
-IMAGE = "ghcr.io/mailcow/nginx:1.30.6-1@sha256:68697b99f272527dc38bbfb4c8cf217c02dffc7bc0a0b3b19b0c5256eda2aef4"
+OCTOBER_ROLLBACK = "ghcr.io/mailcow/nginx:1.30.4-1"
+OLD_IMAGE = "ghcr.io/mailcow/nginx:1.30.6-1@sha256:68697b99f272527dc38bbfb4c8cf217c02dffc7bc0a0b3b19b0c5256eda2aef4"
+IMAGE = "ghcr.io/mailcow/nginx:1.30.7-1@sha256:755ea9e05e616c5d6759950eda32f247d661e2c720b319003a36b236ca86a5f1"
 
 
 class NginxComposeTests(unittest.TestCase):
@@ -31,8 +32,8 @@ class NginxComposeTests(unittest.TestCase):
         old = before["services"].pop("nginx-mailcow")
         new = after["services"].pop("nginx-mailcow")
         self.assertEqual(before, after)
-        self.assertEqual(old.pop("image"), OLD_IMAGE)
-        self.assertEqual(new.pop("image"), IMAGE)
+        self.assertEqual(old.pop("image"), OCTOBER_ROLLBACK)
+        self.assertEqual(new.pop("image"), OLD_IMAGE)
         mount = next(m for m in new["volumes"] if m["target"] == "/bootstrap.py")
         self.assertEqual(mount["type"], "bind")
         self.assertEqual(Path(mount["source"]), ROOT / "data/Dockerfiles/nginx/bootstrap.py")
@@ -43,10 +44,19 @@ class NginxComposeTests(unittest.TestCase):
     def test_image_rollback_and_retry(self):
         source = run("git", "show", STAGE + ":docker-compose.yml")
         expected = compose(source)
-        rollback = compose(source, nginx_image=OLD_IMAGE)
-        expected["services"]["nginx-mailcow"]["image"] = OLD_IMAGE
+        rollback = compose(source, nginx_image=OCTOBER_ROLLBACK)
+        expected["services"]["nginx-mailcow"]["image"] = OCTOBER_ROLLBACK
         self.assertEqual(rollback, expected)
         self.assertEqual(compose(source, nginx_image=""), compose(source))
+
+    def test_december_image_only_rollback_and_retry(self):
+        before = compose(run("git", "show", "fcfdb37b:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        self.assertEqual(before["services"]["nginx-mailcow"]["image"], OLD_IMAGE)
+        self.assertEqual(compose(source, nginx_image=OLD_IMAGE), before)
+        before["services"]["nginx-mailcow"]["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, nginx_image=""), before)
 
     def test_renderer_templates_and_entrypoint_remain_unchanged(self):
         for path in (
@@ -125,12 +135,16 @@ class NginxRuntimeTests(unittest.TestCase):
             subprocess.run(["docker", "stop", "--time", "1", name],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             raise
-        self.assertIn("nginx/1.30.6" if image == IMAGE else "nginx/1.30.4", output)
+        self.assertIn("nginx/1.30.7" if image == IMAGE else "nginx/1.30.6", output)
         return json.loads(output.splitlines()[-1])
 
     def test_normal_entrypoint_defaults_empty_backend_hosts(self):
         configs = self.render(IMAGE, "n", normal_startup=True)
+        self.assertEqual(configs, self.render(OLD_IMAGE, "n", normal_startup=True))
         site = configs["/etc/nginx/includes/sites-default.conf"]
+        self.assertIn("try_files $uri $uri/ @strip-ext;", site)
+        self.assertIn("location /SOGo.woa/WebServerResources/", site)
+        self.assertIn("auth_request /sogo-auth-verify;", site)
         self.assertIn("fastcgi_pass php-fpm-mailcow:9002;", site)
         self.assertIn("http://127.0.0.248:20000", site)
         self.assertIn("http://rspamd-mailcow:11334", site)

@@ -38,7 +38,7 @@ class ClamdComposeTests(unittest.TestCase):
 
     def test_december_image_only_rollback_and_retry(self):
         before = compose(run("git", "show", "c7b72320:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "fcfdb37b:docker-compose.yml")
         self.assertEqual(before["services"]["clamd-mailcow"]["image"], OLD_IMAGE)
         self.assertEqual(compose(source, clamd_image=OLD_IMAGE), before)
         before["services"]["clamd-mailcow"]["image"] = IMAGE

@@ -381,7 +381,7 @@ services:
         - php-fpm-mailcow
         - sogo-mailcow
         - rspamd-mailcow
-      image: ${NGINX_IMAGE:-ghcr.io/mailcow/nginx:1.30.6-1@sha256:68697b99f272527dc38bbfb4c8cf217c02dffc7bc0a0b3b19b0c5256eda2aef4}
+      image: ${NGINX_IMAGE:-ghcr.io/mailcow/nginx:1.30.7-1@sha256:755ea9e05e616c5d6759950eda32f247d661e2c720b319003a36b236ca86a5f1}
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254
       environment:
