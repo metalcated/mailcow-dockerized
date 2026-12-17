@@ -7,7 +7,8 @@ import unittest
 from test_admin_ip_access import BOOT, PHP, ROOT
 
 
-def request(uri, client, *, peer="127.0.0.1", internal=True, success=False, retry=False):
+def request(uri, client, *, peer="127.0.0.1", internal=True, success=False, retry=False,
+            trace_service=False):
     server = {
         "REMOTE_ADDR": peer, "HTTP_X_ORIGINAL_URI": uri,
         "HTTP_X_FORWARDED_FOR": "192.0.2.250", "HTTP_SOGO_AUTH_INTERNAL": "1",
@@ -43,12 +44,37 @@ eval('?>' . base64_decode('HANDLER'));
     code = code.replace("SERVER_DATA", base64.b64encode(json.dumps(server).encode()).decode())
     code = code.replace("RETRY", json.dumps(retry))
     code = code.replace("HANDLER", base64.b64encode(handler.encode()).decode())
-    result = subprocess.run(PHP, input="<?php\nini_set('display_errors', 'stderr');\n" + BOOT + code,
+    boot = BOOT
+    if trace_service:
+        boot = boot.replace("$this->queries++;", """
+          $this->queries++;
+          if (str_contains($sql, 'dav_access')) $GLOBALS['services'][] = 'dav';
+          if (str_contains($sql, 'eas_access')) $GLOBALS['services'][] = 'eas';
+        """)
+        code = code.replace("$pdo->queries", "$GLOBALS['services'] ?? []")
+    result = subprocess.run(PHP, input="<?php\nini_set('display_errors', 'stderr');\n" + boot + code,
                             text=True, capture_output=True, check=True, timeout=30)
     return json.loads(result.stdout), result.stderr
 
 
 class SogoAuthIpTests(unittest.TestCase):
+    def test_normalized_service_permissions(self):
+        for path, expected in [
+            ("/SOGo//DAV/calendar?name=../a", ["dav"]),
+            ("/%64av/contacts", ["dav"]),
+            ("/sogo%2FMICROSOFT-Server-ActiveSync?Cmd=Sync", ["eas"]),
+            ("/Microsoft-Server-ActiveSync", ["eas"]),
+            ("/SOGo/so/user?next=/dav", []),
+        ]:
+            with self.subTest(path=path):
+                report, _ = request(path, "192.0.2.1", trace_service=True)
+                self.assertEqual(report[-1], expected)
+
+    def test_ambiguous_path_stops_before_login(self):
+        for path in ("/SOGo/./dav/", "/SOGo/%2e%2e/dav/"):
+            self.assertEqual(request(path, "192.0.2.1", success=True)[0],
+                             [401, "Invalid login", "192.0.2.1", [], 0])
+
     def test_failed_login_and_retry_publish_client_address(self):
         for uri, client in [("/Microsoft-Server-ActiveSync", "198.51.100.45"),
                             ("/SOGo/dav/", "2001:db8::42")]:
