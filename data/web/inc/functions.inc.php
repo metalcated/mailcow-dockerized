@@ -1673,21 +1673,6 @@ function get_tfa($username = null, $id = null) {
             }
             return $data;
           break;
-          // u2f - deprecated, should be removed
-          case "u2f":
-            $data['name'] = "u2f";
-            $data['pretty'] = "Fido U2F";
-            $stmt = $pdo->prepare("SELECT `id`, `key_id` FROM `tfa` WHERE `authmech` = 'u2f' AND `username` = :username AND `id` = :id");
-            $stmt->execute(array(
-              ':username' => $username,
-              ':id' => $id
-            ));
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            while($row = array_shift($rows)) {
-              $data['additional'][] = $row;
-            }
-            return $data;
-          break;
           case "hotp":
             $data['name'] = "hotp";
             $data['pretty'] = "HMAC-based OTP";
@@ -1782,11 +1767,10 @@ function verify_tfa_login($username, $_data) {
 function verify_tfa_token($username, $_data) {
   global $pdo;
   global $yubi;
-  global $u2f;
   global $tfa;
   global $WebAuthn;
 
-  if ($_data['tfa_method'] != 'u2f'){
+  if (is_string($_data['tfa_method'] ?? null)) {
 
     switch ($_data["tfa_method"]) {
         case "yubi_otp":
@@ -1970,18 +1954,8 @@ function verify_tfa_token($username, $_data) {
         break;
     }
 
-    return false;
-  } else {
-    // delete old keys that used u2f
-    $stmt = $pdo->prepare("SELECT * FROM `tfa` WHERE `authmech` = 'u2f' AND `username` = :username");
-    $stmt->execute(array(':username' => $username));
-    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    if (count($rows) == 0) return false;
-
-    $stmt = $pdo->prepare("DELETE FROM `tfa` WHERE `authmech` = 'u2f' AND `username` = :username");
-    $stmt->execute(array(':username' => $username));
-    return true;
   }
+  return false;
 }
 function admin_api($access, $action, $data = null) {
   global $pdo;

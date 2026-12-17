@@ -41,9 +41,6 @@ if (!isset($pending_tfa_authmechs['webauthn'])
     && isset($pending_tfa_authmechs['totp'])) {
   $pending_tfa_authmechs['totp'] = true;
 }
-if (isset($pending_tfa_authmechs['u2f'])) {
-  $pending_tfa_authmechs['u2f'] = true;
-}
 
 // globals
 $globalVariables = [

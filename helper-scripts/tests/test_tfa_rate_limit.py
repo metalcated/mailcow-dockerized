@@ -138,6 +138,17 @@ $out[] = end($_SESSION['return'])['msg'];
 echo json_encode($out);
 """), [False, False, [0, 0], False, False, False, 'tfa_login_locked'])
 
+    def test_retired_and_invalid_methods_do_not_touch_registrations(self):
+        self.assertEqual(self.php(r"""
+$out = [];
+foreach (['u2f', null, true, []] as $method) {
+  $out[] = verify_tfa_token($user, ['tfa_method'=>$method]);
+}
+$out[] = $pdo->queries;
+$out[] = verify_tfa_login($user, $valid);
+echo json_encode($out);
+"""), [False, False, False, False, 0, True])
+
     def test_yubico_and_webauthn_success_clear_failures(self):
         self.assertEqual(self.php(r"""
 class Auth_Yubico { function verify($value) { return true; } }
