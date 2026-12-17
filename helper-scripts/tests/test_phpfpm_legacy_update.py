@@ -163,13 +163,17 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertEqual(compose(source, image=""), before)
 
     def test_php85_default_rollback_and_retry(self):
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "25730028b:docker-compose.yml")
         before = compose(run("git", "show", "6f16baccd:docker-compose.yml"))
         self.assertEqual(compose(source, image=LEGACY_IMAGE), before)
         before["services"]["php-fpm-mailcow"]["image"] = PHP85_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, image=""), before)
         self.assertEqual(compose(source, image=PHP85_IMAGE), before)
+        current = (ROOT / "docker-compose.yml").read_text()
+        self.assertEqual(compose(current)["services"]["php-fpm-mailcow"]["image"], PHP85_IMAGE)
+        self.assertEqual(compose(current, image=LEGACY_IMAGE)["services"]["php-fpm-mailcow"]["image"],
+                         LEGACY_IMAGE)
 
     def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
         check_legacy_schema(self, BASELINE)

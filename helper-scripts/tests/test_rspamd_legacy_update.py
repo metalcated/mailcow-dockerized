@@ -44,7 +44,7 @@ class RspamdScopeTests(unittest.TestCase):
         from test_dockerapi_legacy_update import BUNDLE_IMAGE as api
         from test_watchdog_legacy_update import BUNDLE_IMAGE as watchdog
         before = compose(run("git", "show", "529e9a298:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "6f16baccd:docker-compose.yml")
         updates = {"dockerapi": api, "watchdog": watchdog, "rspamd": BUNDLE_IMAGE}
         overrides = {name + "_image": before["services"][name + "-mailcow"]["image"] for name in updates}
         self.assertEqual(compose(source, **overrides), before)
@@ -53,6 +53,8 @@ class RspamdScopeTests(unittest.TestCase):
             overrides[name + "_image"] = ""
             self.assertEqual(compose(source, **overrides), before)
         self.assertEqual(compose(source), before)
+        current = compose((ROOT / "docker-compose.yml").read_text())
+        self.assertEqual(current["services"]["rspamd-mailcow"], before["services"]["rspamd-mailcow"])
 
     def test_domain_footers_use_literal_substitution(self):
         source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()

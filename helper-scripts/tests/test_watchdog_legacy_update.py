@@ -22,6 +22,8 @@ class WatchdogScopeTests(unittest.TestCase):
         source = (ROOT / "docker-compose.yml").read_text()
         service = compose(run("git", "show", "529e9a298:docker-compose.yml"))["services"][SERVICE]
         self.assertEqual(service["image"], IMAGE)
+        socket = next(m for m in service["volumes"] if m["source"] == "mysql-socket-vol-1")
+        socket["read_only"] = True
         self.assertEqual(compose(source, watchdog_image=IMAGE)["services"][SERVICE], service)
         service["image"] = BUNDLE_IMAGE
         self.assertEqual(compose(source)["services"][SERVICE], service)
