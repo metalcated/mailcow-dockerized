@@ -55,6 +55,15 @@ def baseline(path):
     return run("git", "show", BASELINE + ":" + path)
 
 
+def expected_startup():
+    return baseline(ENTRYPOINT).replace("  DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();", """  IF EXISTS (SELECT 1 FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spamalias' AND COLUMN_NAME = 'permanent') THEN
+    DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP() AND permanent = 0;
+  ELSE
+    DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();
+  END IF;""")
+
+
 def check_legacy_schema(test, revision):
     # Bundle 1 changed the CLI refresh after the schema definition, not the schema.
     path = "data/web/inc/init_db.inc.php"
@@ -63,7 +72,15 @@ def check_legacy_schema(test, revision):
     marker = '\nif (php_sapi_name() == "cli") {'
     current = (ROOT / path).read_text()
     test.assertIn(marker, current)
-    test.assertEqual(current.split(marker)[0], before.split(marker)[0])
+    # The additive migration is opt-in. A later legacy repair must not drop the policy columns.
+    exception = """          // Optional Postfix migration: retain policy values during a legacy schema repair.
+          if (($table === 'alias' && $row['Field'] === 'sender_allowed') ||
+              ($table === 'spamalias' && $row['Field'] === 'permanent')) {
+            continue;
+          }
+"""
+    point = "          if (!array_key_exists($row['Field'], $properties['cols'])) {"
+    test.assertEqual(current.split(marker)[0], before.split(marker)[0].replace(point, exception + point))
     test.assertIn("update_sogo_static_view();", current.split(marker)[1])
     test.assertNotIn("from sogo_view", current.lower())
 
@@ -175,10 +192,9 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertEqual(compose(current, image=LEGACY_IMAGE)["services"]["php-fpm-mailcow"]["image"],
                          LEGACY_IMAGE)
 
-    def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
+    def test_only_reviewed_alias_changes_to_legacy_startup_and_schema(self):
         check_legacy_schema(self, BASELINE)
         for path in (
-            ENTRYPOINT,
             "data/conf/dovecot/auth/passwd-verify.lua",
             "data/conf/nginx/templates/sites-default.conf.j2",
             "data/conf/phpfpm/php-fpm.d/pools.conf",
@@ -189,7 +205,7 @@ class ComposeRegressionTests(unittest.TestCase):
                                      ["git", "show", BASELINE + ":" + path], cwd=ROOT))
         script = (ROOT / ENTRYPOINT).read_text()
         self.assertIn("DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();", script)
-        self.assertNotIn("permanent", script)
+        self.assertEqual(script, expected_startup())
         self.assertTrue(os.access(ROOT / ENTRYPOINT, os.X_OK))
 
     def test_upload_progress_and_web_error_settings(self):
@@ -286,8 +302,7 @@ class PhpRuntimeTests(unittest.TestCase):
                          "ecffb66d3064332798a9d278ad45152a00c2c6522d5c363ff838ef24fb940520")
         self.assertIn("AND permanent = 0", shipped)
         self.assertNotIn("INSERT INTO api", shipped)
-        self.assertEqual(mounted, baseline(ENTRYPOINT))
-        self.assertNotIn("permanent", mounted)
+        self.assertEqual(mounted, expected_startup())
         self.assertIn("INSERT INTO api", mounted)
 
     def test_web_worker_can_read_mounted_files(self):

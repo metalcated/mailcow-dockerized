@@ -6,7 +6,7 @@ import re
 import stat
 import tempfile
 import unittest
-from test_phpfpm_legacy_update import ROOT, check_legacy_schema, compose, run
+from test_phpfpm_legacy_update import ENTRYPOINT, ROOT, check_legacy_schema, compose, expected_startup, run
 
 
 class MorningHandoffTests(unittest.TestCase):
@@ -85,8 +85,9 @@ class MorningHandoffTests(unittest.TestCase):
         check_legacy_schema(self, "72055a93")
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx",
                      "data/conf/rspamd/local.d/redis.conf",
-                     "data/Dockerfiles/netfilter", "data/Dockerfiles/phpfpm/docker-entrypoint.sh"):
+                     "data/Dockerfiles/netfilter"):
             self.assertEqual(run("git", "diff", "72055a93", "--", path), "")
+        self.assertEqual((ROOT / ENTRYPOINT).read_text(), expected_startup())
 
     def test_all_command_boxes_parse_and_deployment_is_service_scoped(self):
         doc = (ROOT / "helper-scripts/maintenance/2026-10-morning.md").read_text()

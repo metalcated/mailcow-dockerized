@@ -1,5 +1,6 @@
-"""Offline December image rehearsals. Expected failures document why tag-only updates are held."""
+"""Offline December rehearsals for unmodified images and opt-in compatibility overlays."""
 
+import json
 import os
 import re
 import time
@@ -54,6 +55,44 @@ def start(test, *args, network="none"):
         "--name", name, "-d", *args)
     test.addCleanup(run, "docker", "stop", "-t", "3", name)
     return name
+
+
+class CompatibilityOverlays(unittest.TestCase):
+    def test_independent_compose_changes(self):
+        images = {"netfilter": NEW_NET, "dovecot": NEW_DOVE, "postfix": NEW_POST}
+        env = dict(os.environ, DBNAME="fixture", DBUSER="fixture", DBPASS="fixture", DBROOT="fixture",
+                   REDISPASS="fixture", TZ="UTC", MAILCOW_HOSTNAME="mail.example.test", ADDITIONAL_SAN="")
+        for name in images:
+            env.pop(name.upper() + "_COMPAT_IMAGE", None)
+
+        def render(*names):
+            files = [arg for name in names for arg in ("-f", str(COMPAT / (name + ".yml")))]
+            return json.loads(run("docker", "compose", "--env-file", os.devnull, "-f", str(ROOT / "docker-compose.yml"),
+                                  *files, "config", "--format", "json", env=env))
+
+        base = render()
+        combined = render(*images)
+        self.assertEqual(base["volumes"], combined["volumes"])
+        for name, image in images.items():
+            service = name + "-mailcow"
+            one = render(name)
+            new = one["services"][service]
+            self.assertEqual(new["image"], image)
+            self.assertEqual(new, combined["services"][service])
+            mounts = {m["target"]: m for m in new["volumes"]}
+            if name == "netfilter":
+                self.assertEqual(mounts["/app/modules/IPTables.py"]["source"], str(COMPAT / "IPTables.py"))
+            else:
+                self.assertTrue(mounts["/var/run/mysqld"]["read_only"])
+            for mount in mounts.values():
+                if str(COMPAT) in mount.get("source", ""):
+                    self.assertTrue(mount["read_only"])
+                    self.assertTrue(os.path.isfile(mount["source"]))
+            if name == "dovecot":
+                self.assertEqual(new["environment"]["DB_VERSION"], "20112024_1105")
+                self.assertIn("$MASTER", new["labels"]["ofelia.job-exec.dovecot_imapsync_runner.command"])
+            one["services"][service] = base["services"][service]
+            self.assertEqual(one, base)
 
 
 @unittest.skipUnless(ENABLED, "Enable disposable December SQL fixtures")
@@ -149,28 +188,49 @@ class MailDatabase(unittest.TestCase):
         self.assertEqual(self.sql("SELECT is_running,success,exit_status FROM imapsync"), "0\t1\tOK")
 
     def test_postfix_generated_maps_upgrade_and_rollback(self):
-        self.maps(POST, "legacy")
+        self.maps(POST, "before")
         self.maps(NEW_POST, "incompatible")
-        self.sql("""
-            ALTER TABLE spamalias ADD permanent TINYINT(1) NOT NULL DEFAULT 0;
-            ALTER TABLE alias ADD sender_allowed TINYINT(1) NOT NULL DEFAULT 1;
-            INSERT INTO spamalias VALUES ('keep@one.test','box@one.test',1,1);
-            CREATE EVENT clean_spamalias ON SCHEDULE EVERY 1 DAY DO
-              DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP() AND permanent=0;
-        """)
+        migration = (COMPAT / "postfix.sql").read_text()
+        php = (ROOT / "data/Dockerfiles/phpfpm/docker-entrypoint.sh").read_text()
+        event = php[php.index("DROP EVENT IF EXISTS clean_spamalias;"):php.index("DROP EVENT IF EXISTS clean_oauth2;")]
+
+        def check_startup():
+            return image_run(NEW_POST, "bash /opt/legacy-postfix.sh /bin/true",
+                             "-v", self.socket_mount, "-v", f"{COMPAT}/postfix.sh:/opt/legacy-postfix.sh:ro",
+                             "-e", "DBUSER=fixture", "-e", "DBNAME=fixture", "-e", "DBPASS=fixture")
+
+        self.sql("CREATE TABLE versions (application TEXT,version TEXT);"
+                 "INSERT INTO versions VALUES ('db_schema','20112024_1105');")
+        with self.assertRaisesRegex(AssertionError, "Upgrade the PHP cleanup event first"):
+            self.sql(migration)
+        self.sql(event)
+        with self.assertRaisesRegex(AssertionError, "Unknown column 'permanent'"):
+            check_startup()
+        self.sql(migration)
+        check_startup()
+        self.sql("INSERT INTO spamalias VALUES ('keep@one.test','box@one.test',1,1);"
+                 "INSERT INTO spamalias (address,validity) VALUES ('expired2@one.test',1);")
+        self.sql(event)
         for _ in range(24):
-            if self.sql("SELECT COUNT(*) FROM spamalias WHERE address='expired@one.test'") == "0":
+            if self.sql("SELECT COUNT(*) FROM spamalias WHERE address LIKE 'expired%'") == "0":
                 break
             time.sleep(.25)
         self.assertEqual(self.sql("SELECT address,permanent FROM spamalias ORDER BY address"),
                          "keep@one.test\t1\nlive@one.test\t0")
         self.maps(NEW_POST, "upgraded")
         self.sql("UPDATE alias SET sender_allowed=0 WHERE address='fixed@one.test'")
+        self.sql(migration)
         self.maps(NEW_POST, "restricted")
-        # The old maps ignore both features. Revert fixture policy before rollback.
+        rollback = (COMPAT / "postfix-rollback-check.sql").read_text()
+        with self.assertRaisesRegex(AssertionError, "Sender restrictions require"):
+            self.sql(rollback)
         self.sql("UPDATE alias SET sender_allowed=1")
+        with self.assertRaisesRegex(AssertionError, "Permanent aliases require"):
+            self.sql(rollback)
+        self.sql("UPDATE spamalias SET permanent=0,validity=UNIX_TIMESTAMP()+600 WHERE permanent=1")
+        self.sql(rollback)
         self.maps(POST, "legacy")
-        self.assertEqual(self.sql("SELECT permanent FROM spamalias WHERE address='keep@one.test'"), "1")
+        self.assertEqual(self.sql("SELECT permanent FROM spamalias WHERE address='keep@one.test'"), "0")
         self.maps(NEW_POST, "upgraded")
 
     def maps(self, image, mode):
@@ -208,7 +268,7 @@ class MailDatabase(unittest.TestCase):
             else
               test "$(lookup virtual_sender_acl fixed@one.test)" = box@one.test
             fi
-            if [ "$MODE" = legacy ]; then
+            if [ "$MODE" = before ]; then
               miss virtual_spamalias_maps keep@one.test
             else
               test "$(lookup virtual_spamalias_maps keep@one.test)" = box@one.test

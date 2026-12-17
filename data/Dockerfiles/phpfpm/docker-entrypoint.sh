@@ -167,7 +167,12 @@ DELIMITER //
 CREATE EVENT clean_spamalias
 ON SCHEDULE EVERY 1 DAY DO
 BEGIN
-  DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();
+  IF EXISTS (SELECT 1 FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spamalias' AND COLUMN_NAME = 'permanent') THEN
+    DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP() AND permanent = 0;
+  ELSE
+    DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP();
+  END IF;
 END;
 //
 DELIMITER ;
