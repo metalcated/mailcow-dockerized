@@ -37,8 +37,17 @@ class UnboundComposeTests(unittest.TestCase):
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, unbound_image=""), before)
 
-    def test_config_and_sensitive_workflows_unchanged(self):
-        for path in ("data/conf/unbound/unbound.conf", "data/conf/dovecot/auth/passwd-verify.lua",
+    def test_only_outbound_ipv6_queries_are_excluded(self):
+        path = "data/conf/unbound/unbound.conf"
+        before = run("git", "show", "c5a71ed9f:" + path)
+        active = [line for line in (ROOT / path).read_text().splitlines()
+                  if not line.lstrip().startswith("#")]
+        self.assertEqual(active.count("  do-not-query-address: ::/0"), 1)
+        active.remove("  do-not-query-address: ::/0")
+        self.assertEqual(active, [line for line in before.splitlines() if not line.lstrip().startswith("#")])
+
+    def test_sensitive_workflows_unchanged(self):
+        for path in ("data/conf/dovecot/auth/passwd-verify.lua",
                      "data/conf/nginx/templates/sites-default.conf.j2", "data/web/inc/init_db.inc.php"):
             self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
                 ["git", "show", BASELINE + ":" + path], cwd=ROOT))
@@ -65,10 +74,13 @@ class UnboundRuntimeTests(unittest.TestCase):
 server:
   local-zone: "fixture.test." static
   local-data: "fixture.test. 60 IN A 192.0.2.9"
+  local-data: "fixture.test. 60 IN AAAA 2001:db8::9"
   local-data: "fixture.test. 60 IN MX 10 mail.fixture.test."
 ZONE
             unbound-checkconf
             unbound-checkconf -o module-config | grep -q validator
+            test "$(unbound-checkconf -o do-ip6)" = yes
+            test "$(unbound-checkconf -o do-not-query-address)" = ::/0
             unbound -d > /tmp/unbound-fixture.log 2>&1 &
             DAEMON=$!
             trap 'kill "$DAEMON" 2>/dev/null || true; wait "$DAEMON" 2>/dev/null || true' EXIT
@@ -80,6 +92,9 @@ ZONE
             if [ "$READY" != 1 ]; then cat /tmp/unbound-fixture.log; exit 1; fi
             dig @127.0.0.1 fixture.test A +tcp +short +time=1 +tries=1 | grep -qx 192.0.2.9
             dig @127.0.0.1 fixture.test MX +short +time=1 +tries=1 | grep -Fxq '10 mail.fixture.test.'
+            dig @127.0.0.1 fixture.test AAAA +short +time=1 +tries=1 | grep -Fxq '2001:db8::9'
+            dig @::1 fixture.test A +short +time=1 +tries=1 | grep -Fxq '192.0.2.9'
+            dig @::1 fixture.test AAAA +tcp +short +time=1 +tries=1 | grep -Fxq '2001:db8::9'
             unbound-control status | grep -Fxq "version: $1"
             echo 'UDP/TCP fixture passed with validator enabled'
         '''
