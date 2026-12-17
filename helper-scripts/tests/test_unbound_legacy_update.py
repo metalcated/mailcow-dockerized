@@ -29,7 +29,7 @@ class UnboundComposeTests(unittest.TestCase):
 
     def test_december_update_changes_only_unbound_and_rolls_back(self):
         before = compose(run("git", "show", "22f77de77:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "c5a71ed9f:docker-compose.yml")
         service = before["services"]["unbound-mailcow"]
         self.assertEqual(service["image"], IMAGE)
         self.assertEqual(compose(source, unbound_image=IMAGE), before)

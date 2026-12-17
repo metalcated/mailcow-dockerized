@@ -22,6 +22,7 @@ STAGE = "f42caf12"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/nginx:1.30.4-1"
 OLD_IMAGE = "ghcr.io/mailcow/nginx:1.30.6-1@sha256:68697b99f272527dc38bbfb4c8cf217c02dffc7bc0a0b3b19b0c5256eda2aef4"
 IMAGE = "ghcr.io/mailcow/nginx:1.30.7-1@sha256:755ea9e05e616c5d6759950eda32f247d661e2c720b319003a36b236ca86a5f1"
+SECURITY_IMAGE = "ghcr.io/mailcow/nginx:1.30.9-1@sha256:5154336ee62db163a18a06f3682fa8cdf6118cecee58ac1bf22cad30dd774549"
 
 
 class NginxComposeTests(unittest.TestCase):
@@ -55,6 +56,16 @@ class NginxComposeTests(unittest.TestCase):
         self.assertEqual(before["services"]["nginx-mailcow"]["image"], OLD_IMAGE)
         self.assertEqual(compose(source, nginx_image=OLD_IMAGE), before)
         before["services"]["nginx-mailcow"]["image"] = IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, nginx_image=""), before)
+
+    def test_1309_changes_only_nginx_and_rolls_back_to_1307(self):
+        before = compose(run("git", "show", "54f197bfc:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        service = before["services"]["nginx-mailcow"]
+        self.assertEqual(service["image"], IMAGE)
+        self.assertEqual(compose(source, nginx_image=IMAGE), before)
+        service["image"] = SECURITY_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, nginx_image=""), before)
 
@@ -135,11 +146,13 @@ class NginxRuntimeTests(unittest.TestCase):
             subprocess.run(["docker", "stop", "--time", "1", name],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             raise
-        self.assertIn("nginx/1.30.7" if image == IMAGE else "nginx/1.30.6", output)
+        versions = {OLD_IMAGE: "1.30.6", IMAGE: "1.30.7", SECURITY_IMAGE: "1.30.9"}
+        self.assertIn("nginx version: nginx/" + versions[image], output.splitlines())
         return json.loads(output.splitlines()[-1])
 
     def test_normal_entrypoint_defaults_empty_backend_hosts(self):
-        configs = self.render(IMAGE, "n", normal_startup=True)
+        configs = self.render(SECURITY_IMAGE, "n", normal_startup=True)
+        self.assertEqual(configs, self.render(IMAGE, "n", normal_startup=True))
         self.assertEqual(configs, self.render(OLD_IMAGE, "n", normal_startup=True))
         site = configs["/etc/nginx/includes/sites-default.conf"]
         self.assertIn("try_files $uri $uri/ @strip-ext;", site)
@@ -154,8 +167,10 @@ class NginxRuntimeTests(unittest.TestCase):
         for disabled, proxy_protocol in (("n", "n"), ("y", "n"), ("n", "y")):
             with self.subTest(disabled=disabled, proxy_protocol=proxy_protocol):
                 old = self.render(OLD_IMAGE, disabled, proxy_protocol)
-                new = self.render(IMAGE, disabled, proxy_protocol)
-                self.assertEqual(old, new)
+                current = self.render(IMAGE, disabled, proxy_protocol)
+                new = self.render(SECURITY_IMAGE, disabled, proxy_protocol)
+                self.assertEqual(old, current)
+                self.assertEqual(current, new)
                 self.assertEqual("listen [::]" in new["/etc/nginx/nginx.conf"], disabled == "n")
                 site = new["/etc/nginx/includes/sites-default.conf"]
                 self.assertIn("location /sogo-auth-verify", site)
