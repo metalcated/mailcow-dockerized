@@ -17,7 +17,7 @@ import tempfile
 import unittest
 import uuid
 
-from test_phpfpm_legacy_update import ROOT, compose, run
+from test_phpfpm_legacy_update import ROOT, check_legacy_schema, compose, run
 
 
 BASELINE = "f42caf12"
@@ -87,9 +87,9 @@ class SogoComposeTests(unittest.TestCase):
                                  subprocess.check_output(["git", "show", BASELINE + ":" + path], cwd=ROOT))
 
     def test_authentication_schema_and_routes_are_unchanged(self):
+        check_legacy_schema(self, BASELINE)
         for path in (
             "data/conf/sogo/sogo.conf", "data/conf/sogo/plist_ldap",
-            "data/web/inc/init_db.inc.php",
             "data/conf/nginx/templates/sites-default.conf.j2",
             "data/conf/dovecot/auth/passwd-verify.lua",
         ):

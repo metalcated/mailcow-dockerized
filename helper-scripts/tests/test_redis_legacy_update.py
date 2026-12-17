@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
+from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, check_legacy_schema, compose, run
 
 
 BASELINE = "2a8e8973"
@@ -36,11 +36,12 @@ class RedisComposeTests(unittest.TestCase):
         self.assertEqual(compose(source, redis_image=""), compose(source))
 
     def test_configuration_acl_and_related_processes_are_unchanged(self):
+        check_legacy_schema(self, BASELINE)
         for path in (
             "data/conf/redis/redis-conf.sh", "data/conf/rspamd/local.d/redis.conf",
             "data/conf/sogo/sogo.conf", "data/web/inc/prerequisites.inc.php",
             "data/web/inc/sessions.inc.php", "data/Dockerfiles/netfilter/main.py",
-            "data/conf/dovecot/auth/passwd-verify.lua", "data/web/inc/init_db.inc.php",
+            "data/conf/dovecot/auth/passwd-verify.lua",
         ):
             with self.subTest(path=path):
                 expected = BASELINE
@@ -49,6 +50,10 @@ class RedisComposeTests(unittest.TestCase):
                     self.assertEqual(run("git", "show", STAGE + ":" + path),
                                      run("git", "show", BASELINE + ":" + path))
                     expected = "9489ccd6"
+                elif path == "data/web/inc/prerequisites.inc.php":
+                    self.assertEqual(run("git", "show", STAGE + ":" + path),
+                                     run("git", "show", BASELINE + ":" + path))
+                    expected = "bfde17c9c"  # Standalone U2F bootstrap retired.
                 self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
                     ["git", "show", expected + ":" + path], cwd=ROOT))
 

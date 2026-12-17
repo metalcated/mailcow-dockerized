@@ -6,7 +6,7 @@ import re
 import subprocess
 import unittest
 
-from test_phpfpm_legacy_update import ROOT, compose, run
+from test_phpfpm_legacy_update import ROOT, check_legacy_schema, compose, run
 
 BASELINE = "72055a93"
 STAGE = "29286ab5"
@@ -47,8 +47,9 @@ class UnboundComposeTests(unittest.TestCase):
         self.assertEqual(active, [line for line in before.splitlines() if not line.lstrip().startswith("#")])
 
     def test_sensitive_workflows_unchanged(self):
+        check_legacy_schema(self, BASELINE)
         for path in ("data/conf/dovecot/auth/passwd-verify.lua",
-                     "data/conf/nginx/templates/sites-default.conf.j2", "data/web/inc/init_db.inc.php"):
+                     "data/conf/nginx/templates/sites-default.conf.j2"):
             self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
                 ["git", "show", BASELINE + ":" + path], cwd=ROOT))
 

@@ -1040,9 +1040,9 @@ function update_sogo_static_view($mailbox = null) {
               mailbox.username,
               mailbox.domain,
               mailbox.username,
-              IF(JSON_UNQUOTE(JSON_VALUE(attributes, '$.force_pw_update')) = '0',
-                 IF(JSON_UNQUOTE(JSON_VALUE(attributes, '$.sogo_access')) = 1, password, '{SSHA256}A123A123A321A321A321B321B321B123B123B321B432F123E321123123321321'),
-                 '{SSHA256}A123A123A321A321A321B321B321B123B123B321B432F123E321123123321321'),
+              IF(JSON_UNQUOTE(JSON_VALUE(attributes, '$.force_pw_update')) = '0'
+                 AND JSON_UNQUOTE(JSON_VALUE(attributes, '$.sogo_access')) = 1,
+                 mailbox.password, :disabled_hash),
               mailbox.name,
               mailbox.username,
               IFNULL(GROUP_CONCAT(ga.aliases ORDER BY ga.aliases SEPARATOR ' '), ''),
@@ -1052,20 +1052,22 @@ function update_sogo_static_view($mailbox = null) {
               mailbox.multiple_bookings
             FROM
               mailbox
-              LEFT OUTER JOIN grouped_mail_aliases ga ON ga.username REGEXP CONCAT('(^|,)', mailbox.username, '($|,)')
+              LEFT OUTER JOIN grouped_mail_aliases ga ON FIND_IN_SET(mailbox.username, ga.username)
               LEFT OUTER JOIN grouped_domain_alias_address gda ON gda.username = mailbox.username
               LEFT OUTER JOIN grouped_sender_acl_external external_acl ON external_acl.username = mailbox.username
             WHERE
               mailbox.active = '1'";
 
+  // Only disabled access gets a throwaway hash. This branch still supports direct SOGo login.
+  $salt = random_bytes(16);
+  $params = [':disabled_hash' => '{SSHA256}' . base64_encode(hash('sha256', random_bytes(32) . $salt, true) . $salt)];
   if ($mailbox_exists) {
     $query .= " AND mailbox.username = :mailbox";
-    $stmt = $pdo->prepare($query);
-    $stmt->execute(array(':mailbox' => $mailbox));
-  } else {
-    $query .= " GROUP BY mailbox.username";
-    $stmt = $pdo->query($query);
+    $params[':mailbox'] = $mailbox;
   }
+  $query .= " GROUP BY mailbox.username";
+  $stmt = $pdo->prepare($query);
+  $stmt->execute($params);
 
   $stmt = $pdo->query("DELETE FROM _sogo_static_view WHERE `c_uid` NOT IN (SELECT `username` FROM `mailbox` WHERE `active` = '1');");
 

@@ -16,7 +16,7 @@ import uuid
 from olefy_fixture import clean_docx
 from test_clamd_legacy_update import IMAGE as CLAMD
 from test_olefy_legacy_update import IMAGE as OLEFY
-from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, compose, run
+from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, check_legacy_schema, compose, run
 
 BASELINE = "be4417db"
 IMAGE = "ghcr.io/mailcow/rspamd:4.2.3-2@sha256:11c3c1c7290f6946781cf65185340ecb088e4aa01107a526a4f5955839d5d67e"
@@ -80,7 +80,8 @@ assert(expand_footer('', fields) == '')
         source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()
         self.assertIn("rewrite.new_cte or 'quoted-printable'", source)
         self.assertEqual(source.count("'Content-Transfer-Encoding', new_cte"), 2)
-        for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx", "data/web/inc/init_db.inc.php"):
+        check_legacy_schema(self, BASELINE)
+        for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx"):
             self.assertEqual(run("git", "diff", BASELINE, "--", path), "")
         run("bash", "-n", "helper-scripts/maintenance/2026-10-rspamd.sh")
 

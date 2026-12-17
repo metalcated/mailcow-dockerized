@@ -49,6 +49,19 @@ def baseline(path):
     return run("git", "show", BASELINE + ":" + path)
 
 
+def check_legacy_schema(test, revision):
+    # Bundle 1 changed the CLI refresh after the schema definition, not the schema.
+    path = "data/web/inc/init_db.inc.php"
+    before = run("git", "show", revision + ":" + path)
+    test.assertEqual(before, run("git", "show", "6013a7236:" + path))
+    marker = '\nif (php_sapi_name() == "cli") {'
+    current = (ROOT / path).read_text()
+    test.assertIn(marker, current)
+    test.assertEqual(current.split(marker)[0], before.split(marker)[0])
+    test.assertIn("update_sogo_static_view();", current.split(marker)[1])
+    test.assertNotIn("from sogo_view", current.lower())
+
+
 def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=None, redis_image=None, unbound_image=None, rspamd_image=None, dockerapi_image=None, olefy_image=None,
             watchdog_image=None, watchdog_script=None, watchdog_local_postfix=None):
     env = os.environ.copy()
@@ -144,9 +157,9 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertEqual(compose(source, image=""), before)
 
     def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
+        check_legacy_schema(self, BASELINE)
         for path in (
             ENTRYPOINT,
-            "data/web/inc/init_db.inc.php",
             "data/conf/dovecot/auth/passwd-verify.lua",
             "data/conf/nginx/templates/sites-default.conf.j2",
             "data/conf/phpfpm/php-fpm.d/pools.conf",

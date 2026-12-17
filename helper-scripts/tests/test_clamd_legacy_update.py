@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_phpfpm_legacy_update import ROOT, compose, run
+from test_phpfpm_legacy_update import ROOT, check_legacy_schema, compose, run
 
 
 BASELINE = "4d1a89d2"
@@ -46,10 +46,11 @@ class ClamdComposeTests(unittest.TestCase):
         self.assertEqual(compose(source, clamd_image=""), before)
 
     def test_scan_policy_authentication_and_schema_are_unchanged(self):
+        check_legacy_schema(self, BASELINE)
         for path in (
             "data/conf/clamav/clamd.conf", "data/conf/clamav/freshclam.conf",
             "data/conf/rspamd/local.d/antivirus.conf",
-            "data/conf/dovecot/auth/passwd-verify.lua", "data/web/inc/init_db.inc.php",
+            "data/conf/dovecot/auth/passwd-verify.lua",
             "data/conf/nginx/templates/sites-default.conf.j2", "data/conf/sogo/sogo.conf",
         ):
             with self.subTest(path=path):

@@ -3,7 +3,7 @@
 import os
 import re
 import unittest
-from test_phpfpm_legacy_update import ROOT, compose, run
+from test_phpfpm_legacy_update import ROOT, check_legacy_schema, compose, run
 
 
 class MorningHandoffTests(unittest.TestCase):
@@ -22,8 +22,9 @@ class MorningHandoffTests(unittest.TestCase):
                              ":(exclude)data/conf/sogo/custom-theme.js",
                              ":(exclude)data/conf/sogo/custom-sogo.js",
                              ":(exclude)data/conf/sogo/theme-default.css"), "")
+        check_legacy_schema(self, "72055a93")
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx",
-                     "data/conf/rspamd/local.d/redis.conf", "data/web/inc/init_db.inc.php",
+                     "data/conf/rspamd/local.d/redis.conf",
                      "data/Dockerfiles/netfilter", "data/Dockerfiles/phpfpm/docker-entrypoint.sh"):
             self.assertEqual(run("git", "diff", "72055a93", "--", path), "")
 

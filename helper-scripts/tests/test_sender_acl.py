@@ -6,7 +6,7 @@ import unittest
 import uuid
 
 from test_app_password_acl import fixture
-from test_phpfpm_legacy_update import IMAGE, run
+from test_phpfpm_legacy_update import IMAGE, ROOT, run
 
 
 SCHEMA = """
@@ -132,6 +132,59 @@ echo json_encode([$valid, $add, $rename, $rows]);
         self.assertEqual(json.loads(report), [
             [True, True, True, False, False, False, False, False], False, False,
             ["@one.test", "fixed@one.test", "sales+tag@one.test"]])
+
+    def test_sogo_startup_refresh_and_single_mailbox(self):
+        run(*self.mysql, input="""
+            CREATE DATABASE sogo_fixture;
+            USE sogo_fixture;
+            CREATE TABLE versions (application varchar(50), version varchar(50));
+            INSERT INTO versions VALUES ('db_schema','20112024_1105');
+            CREATE TABLE mailbox (username varchar(255), domain varchar(255), password text,
+              attributes JSON, name text, kind text, multiple_bookings int, active int);
+            INSERT INTO mailbox VALUES
+              ('a.b@one.test','one.test','enabled','{"sogo_access":1,"force_pw_update":0}','A','',0,1),
+              ('a+b@one.test','one.test','disabled','{"sogo_access":0,"force_pw_update":0}','B','',0,1),
+              ('c@one.test','one.test','expired','{"sogo_access":1,"force_pw_update":1}','C','',0,1);
+            CREATE TABLE grouped_mail_aliases (username text, aliases text);
+            INSERT INTO grouped_mail_aliases VALUES ('axb@one.test','other@one.test'),
+              ('a.b@one.test,a+b@one.test','shared@one.test');
+            CREATE TABLE grouped_domain_alias_address (username text, ad_alias text);
+            CREATE TABLE grouped_sender_acl_external (username text, send_as_acl text);
+            CREATE TABLE _sogo_static_view (c_uid varchar(255) PRIMARY KEY, domain text,
+              c_name text, c_password text, c_cn text, mail text, aliases text, ad_aliases text,
+              ext_acl text, kind text, multiple_bookings int);
+            INSERT INTO _sogo_static_view (c_uid) VALUES ('stale@one.test');
+        """)
+        # Run the actual CLI bootstrap with only the database socket changed to loopback.
+        code = r"""<?php
+$_SERVER['HTTP_HOST'] = 'one.test';
+$cli = file_get_contents('/web/inc/init_db.inc.php');
+$cli = str_replace('unix_socket=" . $database_sock . "', 'host=127.0.0.1', $cli);
+$cli = str_replace('__DIR__', "'/web/inc'", $cli);
+ob_start();
+eval('?>' . $cli);
+$startup = ob_get_clean();
+function rows($pdo) {
+  return $pdo->query("SELECT c_uid, c_password, aliases FROM _sogo_static_view")
+             ->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+}
+$before = rows($pdo);
+update_sogo_static_view('a+b@one.test');
+$after = rows($pdo);
+echo json_encode([str_contains($startup, 'Fixed _sogo_static_view'), count($before),
+  $before['a.b@one.test']['c_password'] === 'enabled',
+  $before['a.b@one.test']['aliases'], $after['a+b@one.test']['aliases'],
+  str_starts_with($before['a+b@one.test']['c_password'], '{SSHA256}'),
+  str_starts_with($before['c@one.test']['c_password'], '{SSHA256}'),
+  $before['a+b@one.test']['c_password'] !== $after['a+b@one.test']['c_password'],
+  $before['c@one.test'] === $after['c@one.test']]);
+"""
+        report = run("docker", "run", "--rm", "--pull=never", "--network=container:" + self.db,
+                     "--mount", f"type=bind,src={ROOT}/data/web/inc,dst=/web/inc,readonly",
+                     "-e", "DBUSER=root", "-e", "DBPASS=", "-e", "DBNAME=sogo_fixture",
+                     "-e", "SKIP_SOGO=n", "-i", "--entrypoint", "php", IMAGE, input=code)
+        self.assertEqual(json.loads(report), [True, 3, True, "shared@one.test",
+                                             "shared@one.test", True, True, True, True])
 
     def test_hosted_and_alias_domains_across_admin_scopes(self):
         for role in ("domainadmin", "admin"):
