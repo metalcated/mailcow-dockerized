@@ -19,6 +19,7 @@ from test_olefy_legacy_update import IMAGE as OLEFY
 from test_phpfpm_legacy_update import IMAGE as PHP, ROOT, check_legacy_schema, compose, run
 
 BASELINE = "be4417db"
+BUNDLE_IMAGE = "ghcr.io/mailcow/rspamd:4.3.2-1@sha256:1cb42d655b05d37111a2789d2839db58dc931126e77360588b7ad8c167eb0c69"
 IMAGE = "ghcr.io/mailcow/rspamd:4.2.3-2@sha256:11c3c1c7290f6946781cf65185340ecb088e4aa01107a526a4f5955839d5d67e"
 OLD_IMAGE = "ghcr.io/mailcow/rspamd:4.2.1-1@sha256:6e7375761b6234cf6db6d462dc3f68f121401e9e6b75d7889ec0b22a62f64b4c"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/rspamd:3.14.3-1"
@@ -39,6 +40,20 @@ exec rspamd -f -u _rspamd -g _rspamd
 
 
 class RspamdScopeTests(unittest.TestCase):
+    def test_bundle_2_images_only_and_rollback(self):
+        from test_dockerapi_legacy_update import BUNDLE_IMAGE as api
+        from test_watchdog_legacy_update import BUNDLE_IMAGE as watchdog
+        before = compose(run("git", "show", "529e9a298:docker-compose.yml"))
+        source = (ROOT / "docker-compose.yml").read_text()
+        updates = {"dockerapi": api, "watchdog": watchdog, "rspamd": BUNDLE_IMAGE}
+        overrides = {name + "_image": before["services"][name + "-mailcow"]["image"] for name in updates}
+        self.assertEqual(compose(source, **overrides), before)
+        for name, image in updates.items():
+            before["services"][name + "-mailcow"]["image"] = image
+            overrides[name + "_image"] = ""
+            self.assertEqual(compose(source, **overrides), before)
+        self.assertEqual(compose(source), before)
+
     def test_domain_footers_use_literal_substitution(self):
         source = (ROOT / "data/conf/rspamd/lua/rspamd.local.lua").read_text()
         footer = source[source.index("name = 'MOO_FOOTER'"):]
@@ -164,7 +179,7 @@ echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
                 run("docker", "run", "-d", "--name", olefy, "--network", network, "--network-alias", "olefy",
                     "-e", "OLEFY_BINDADDRESS=0.0.0.0", "-e", "OLEFY_BINDPORT=10055", "-e", "OLEFY_OLEVBA_PATH=/usr/bin/olevba",
                     "--entrypoint", "/usr/bin/python3", OLEFY, "-u", "/app/olefy.py")
-                for index, image in enumerate((OLD_IMAGE, IMAGE)):
+                for index, image in enumerate((OLD_IMAGE, IMAGE, BUNDLE_IMAGE)):
                     name = prefix + "-" + str(index)
                     containers.append(name)
                     run("docker", "run", "-d", "--name", name, "--network", network,
@@ -179,7 +194,7 @@ echo json_encode(['html'=>'<p>'.$text.'</p>', 'plain'=>$text, 'skip_replies'=>1,
                     else:
                         logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
                         self.fail(logs.stdout + logs.stderr)
-                    if image == IMAGE:
+                    if image in (IMAGE, BUNDLE_IMAGE):
                         rbl = json.loads(run("docker", "exec", name, "rspamadm", "configdump", "-j", "rbl"))
                         dbl = rbl["rbls"]["DBL"]
                         self.assertEqual(dbl["rbl"], "fixture.dbl.dq.spamhaus.net")

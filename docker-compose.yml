@@ -84,7 +84,7 @@ services:
             - clamd
 
     rspamd-mailcow:
-      image: ${RSPAMD_IMAGE:-ghcr.io/mailcow/rspamd:4.2.3-2@sha256:11c3c1c7290f6946781cf65185340ecb088e4aa01107a526a4f5955839d5d67e}
+      image: ${RSPAMD_IMAGE:-ghcr.io/mailcow/rspamd:4.3.2-1@sha256:1cb42d655b05d37111a2789d2839db58dc931126e77360588b7ad8c167eb0c69}
       stop_grace_period: 30s
       depends_on:
         - dovecot-mailcow
