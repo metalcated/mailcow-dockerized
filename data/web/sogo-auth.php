@@ -9,6 +9,39 @@ $session_var_user_allowed = 'sogo-sso-user-allowed';
 $session_var_pass = 'sogo-sso-pass';
 
 $is_internal_auth = (($_SERVER['SOGO_AUTH_INTERNAL'] ?? '') === '1');
+
+// Disconnect only the SOGo grants for this browser. Never run Mailcow's logout
+// or dual-login handlers, or create a Mailcow session for a direct SOGo login.
+if (!$is_internal_auth && isset($_GET['disconnect'])) {
+  header('Cache-Control: no-store');
+  if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Allow: POST', true, 405);
+    exit;
+  }
+  if (($_SERVER['HTTP_X_SOGO_DISCONNECT'] ?? '') !== '1' ||
+      ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin') {
+    http_response_code(403);
+    exit;
+  }
+  if (isset($_COOKIE[session_name()])) {
+    require_once __DIR__ . '/inc/vars.inc.php';
+    if (file_exists(__DIR__ . '/inc/vars.local.inc.php')) {
+      require_once __DIR__ . '/inc/vars.local.inc.php';
+    }
+    if (!session_start(['gc_maxlifetime' => $SESSION_LIFETIME, 'cookie_httponly' => true])) {
+      http_response_code(503);
+      exit;
+    }
+    unset($_SESSION[$session_var_user_allowed], $_SESSION[$session_var_pass]);
+    if (!session_write_close()) {
+      http_response_code(503);
+      exit;
+    }
+  }
+  http_response_code(204);
+  exit;
+}
+
 $is_gui_auth = $is_internal_auth && !isset($_GET['login']) &&
   strncasecmp($_SERVER['HTTP_X_ORIGINAL_URI'] ?? '', '/SOGo/so/', 9) === 0;
 

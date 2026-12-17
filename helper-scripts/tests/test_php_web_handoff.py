@@ -67,6 +67,23 @@ class PhpWebHandoff(unittest.TestCase):
                          "http://127.0.0.1:8080/debug")
         self.assertTrue('id="admin-content"' in self.request("admin.php", jar=jar), "Missing admin page")
 
+    def disconnect(self):
+        path = "sogo-auth.php?disconnect=1"
+        header = ("-H", "X-SOGo-Disconnect: 1")
+        def status(*args, jar="fixture"):
+            return self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}", *args, jar=jar)
+
+        self.assertEqual(status("-X", "POST", *header, jar="direct"), "204")
+        self.assertEqual(self.request("sogo-session.php", "-X", "POST"), "11")
+        self.assertEqual(status(*header), "405")
+        self.assertEqual(status("-X", "POST"), "403")
+        self.assertEqual(status("-X", "POST", *header, "-H", "Sec-Fetch-Site: cross-site"), "403")
+        self.assertEqual(self.request("sogo-session.php"), "11")
+        for _ in range(2):
+            self.assertEqual(status("-X", "POST", *header, "-H", "Sec-Fetch-Site: same-origin"), "204")
+            self.assertEqual(self.request("sogo-session.php"), "00")
+        self.assertTrue('id="admin-content"' in self.request("admin.php"), "Disconnect ended Mailcow login")
+
     def test_upgrade_rollback_and_retry(self):
         # Leave the same MariaDB and Redis running throughout, as in production.
         for index, image in enumerate((LEGACY_IMAGE, PHP85_IMAGE, LEGACY_IMAGE, PHP85_IMAGE)):
@@ -97,9 +114,10 @@ class PhpWebHandoff(unittest.TestCase):
                              "http://127.0.0.1:8080/debug")
             # The GUI auth subrequest has its own bootstrap, unlike DAV or the login page.
             for jar in ("anonymous", "fixture"):
-                self.assertEqual(self.request("sogo-auth.php", "-o", "/dev/null", "-w", "%{http_code}",
+                self.assertEqual(self.request("internal-auth", "-o", "/dev/null", "-w", "%{http_code}",
                                               "-H", "X-Original-URI: /SOGo/so/user@example.test/Mail/view",
                                               jar=jar), "200")
+            self.disconnect()
             response = self.request("admin.php", "-w", "%{http_code}")
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
             self.assertTrue('id="admin-content"' in response, "Missing admin page")
