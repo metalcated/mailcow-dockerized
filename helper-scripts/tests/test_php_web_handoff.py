@@ -95,6 +95,11 @@ class PhpWebHandoff(unittest.TestCase):
                 self.login(f"fresh-{index}")
             self.assertEqual(self.request("otp-redirect.php", "-o", "/dev/null", "-w", "%{redirect_url}"),
                              "http://127.0.0.1:8080/debug")
+            # The GUI auth subrequest has its own bootstrap, unlike DAV or the login page.
+            for jar in ("anonymous", "fixture"):
+                self.assertEqual(self.request("sogo-auth.php", "-o", "/dev/null", "-w", "%{http_code}",
+                                              "-H", "X-Original-URI: /SOGo/so/user@example.test/Mail/view",
+                                              jar=jar), "200")
             response = self.request("admin.php", "-w", "%{http_code}")
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
             self.assertTrue('id="admin-content"' in response, "Missing admin page")

@@ -9,9 +9,10 @@ $session_var_user_allowed = 'sogo-sso-user-allowed';
 $session_var_pass = 'sogo-sso-pass';
 
 $is_internal_auth = (($_SERVER['SOGO_AUTH_INTERNAL'] ?? '') === '1');
+$is_gui_auth = $is_internal_auth && !isset($_GET['login']) &&
+  strncasecmp($_SERVER['HTTP_X_ORIGINAL_URI'] ?? '', '/SOGo/so/', 9) === 0;
 
-// validate credentials for basic auth requests
-if ($is_internal_auth && isset($_SERVER['PHP_AUTH_USER'])) {
+if ($is_internal_auth && (isset($_SERVER['PHP_AUTH_USER']) || $is_gui_auth)) {
   // Only /sogo-auth-verify on the private listener replaces X-Real-IP with
   // Nginx's resolved client address. Set it before session and login checks.
   $client_ip = $_SERVER['HTTP_X_REAL_IP'] ?? '';
@@ -20,7 +21,10 @@ if ($is_internal_auth && isset($_SERVER['PHP_AUTH_USER'])) {
     exit('Invalid login');
   }
   $_SERVER['REMOTE_ADDR'] = $client_ip;
+}
 
+// validate credentials for basic auth requests
+if ($is_internal_auth && isset($_SERVER['PHP_AUTH_USER'])) {
   // load prerequisites only when required
   require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/prerequisites.inc.php';
   $username = $_SERVER['PHP_AUTH_USER'];
@@ -85,12 +89,18 @@ elseif (isset($_GET['login'])) {
   exit;
 }
 // only check for admin-login on sogo GUI requests
-elseif ($is_internal_auth && isset($_SERVER['HTTP_X_ORIGINAL_URI']) && strcasecmp(substr($_SERVER['HTTP_X_ORIGINAL_URI'], 0, 9), "/SOGo/so/") === 0) {
-  // this is an nginx auth_request call, we check for existing sogo-sso session variables
+elseif ($is_gui_auth) {
+  // This subrequest only checks browser sessions, never Mailcow API credentials.
+  if (!empty($_SERVER['HTTP_X_API_KEY'])) {
+    http_response_code(401);
+    exit('Invalid login');
+  }
   require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/vars.inc.php';
   if (file_exists($_SERVER['DOCUMENT_ROOT'] . '/inc/vars.local.inc.php')) {
     include_once $_SERVER['DOCUMENT_ROOT'] . '/inc/vars.local.inc.php';
   }
+  // Load the same administrator IP policy and network helpers as the main UI.
+  require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/functions.inc.php';
   require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/sessions.inc.php';
 
   // extract email address from "/SOGo/so/user@domain/xy"
@@ -105,8 +115,8 @@ elseif ($is_internal_auth && isset($_SERVER['HTTP_X_ORIGINAL_URI']) && strcasecm
     if (
         !empty($email) &&
         filter_var($email, FILTER_VALIDATE_EMAIL) &&
-        is_array($_SESSION[$session_var_user_allowed]) &&
-        in_array($email, $_SESSION[$session_var_user_allowed])
+        is_array($_SESSION[$session_var_user_allowed] ?? null) &&
+        in_array($email, $_SESSION[$session_var_user_allowed], true)
     ) {
       $username = $email;
       $password = $_SESSION[$session_var_pass];
