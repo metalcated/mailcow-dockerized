@@ -30,6 +30,55 @@ if (window.CKEDITOR && typeof window.CKEDITOR.addCss === 'function') {
     modal.showModal();
   }
 
+  // MailboxController normally calls $compact on beforeunload. At logoff
+  // that is too late: the proxy grant and native session are already closing.
+  async function compactBeforeDisconnect() {
+    const box = window.$mailboxController;
+    const folder = box?.selectedFolder;
+    if (!folder || box.service?.$virtualMode || box.service?.selectedFolder !== folder ||
+        typeof folder.$compact !== 'function') return;
+
+    // A slow or failing cleanup must not prevent sign-out.
+    let timer;
+    try {
+      await Promise.race([
+        folder.$compact(),
+        new Promise(resolve => { timer = setTimeout(resolve, 4000); })
+      ]);
+    } catch {
+      console.warn('SOGo folder cleanup failed before disconnect.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function logoff(path) {
+    const folder = window.$mailboxController?.selectedFolder;
+    if (typeof folder?.$compact !== 'function') {
+      window.location.replace(path);
+      return;
+    }
+    // Only suppress the already handled cleanup during this navigation.
+    // Leave other beforeunload listeners (e.g. draft guards) in place.
+    const own = Object.hasOwn(folder, '$compact');
+    const compact = folder.$compact;
+    folder.$compact = () => Promise.resolve(true);
+    function restore() {
+      if (own) folder.$compact = compact;
+      else delete folder.$compact;
+      pending = false;
+    }
+    const onUnload = () => setTimeout(restore, 0); // Navigation may be cancelled.
+    window.addEventListener('beforeunload', onUnload, { once: true });
+    try {
+      window.location.replace(path);
+    } catch (error) {
+      window.removeEventListener('beforeunload', onUnload);
+      restore();
+      throw error;
+    }
+  }
+
   window.mc_logout = async function() {
     if (pending) return;
     if (document.querySelector('form[name="preferencesForm"].ng-dirty')) {
@@ -45,12 +94,13 @@ if (window.CKEDITOR && typeof window.CKEDITOR.addCss === 'function') {
       if (url.origin !== window.location.origin || !/^\/SOGo\/so\/[^/]+\/logoff$/.test(url.pathname)) {
         throw new Error('Invalid SOGo logoff path');
       }
+      await compactBeforeDisconnect();
       const response = await fetch('/sogo-auth.php?disconnect=1', {
         method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
         headers: { 'X-SOGo-Disconnect': '1' }, signal: AbortSignal.timeout(15000)
       });
       if (response.status !== 204) throw new Error('Disconnect failed');
-      window.location.replace(url.pathname);
+      logoff(url.pathname);
     } catch {
       pending = false;
       notice('Could not disconnect from SOGo. Please try again.');

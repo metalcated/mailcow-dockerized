@@ -1,0 +1,7 @@
+services:
+  postfix-mailcow:
+    image: ${POSTFIX_COMPAT_IMAGE:-ghcr.io/mailcow/postfix:3.10.13-2@sha256:e09eb576c58bbb88d577192904275266d3f7520feed39811700991ade95e96ec}
+    entrypoint: ["/bin/bash", "/opt/legacy-postfix.sh"]
+    command: ["/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"]
+    volumes:
+      - ./helper-scripts/maintenance/legacy-compat/postfix.sh:/opt/legacy-postfix.sh:ro,z

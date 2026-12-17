@@ -4,9 +4,10 @@
 set -eu
 target=/usr/local/bin/trim_logs.sh
 original=3f6c2505465e350e70d1b71517323b25b9069de5893cab14a99ea58ef3a7e8fc
+candidate=17d4199f0a079d79cf55ee886e3f8fe2f1f40ae962ebda2a820ffae15d75738a
 [[ -f $target && ! -L $target ]] || exit 0
 current=$(sha256sum "$target")
-[[ ${current%% *} == "$original" ]] || exit 0
+[[ ${current%% *} == "$original" || ${current%% *} == "$candidate" ]] || exit 0
 
 # Stage beside the live file: Ofelia can start a job during this update.
 stage=$(mktemp "$target.XXXXXXXX")

@@ -151,13 +151,13 @@ async function compose(page) {
   console.log('Editor, recipient, toolbar, outgoing markup and preview toggles passed.');
 }
 
-async function mailbox(page) {
+async function setupMailbox(page) {
   await page.evaluate(() => {
-    document.body.innerHTML = `<md-content id="messagesList" style="display:block;width:360px">
+    document.body.insertAdjacentHTML('afterbegin', `<md-content id="messagesList" style="display:block;width:360px">
       <md-list-item class="sg-message-list-item" sg-message="first"><button>First message</button></md-list-item>
       <md-list-item class="sg-message-list-item" sg-message="second"><button>Second message</button></md-list-item>
       <md-list-item class="sg-message-list-item" sg-message="third"><button>Third message</button></md-list-item>
-    </md-content><p class="sg-mail-part">Message body</p>`;
+    </md-content><p class="sg-mail-part">Message body</p>`);
   });
   for (const source of ['vendor/angular', 'vendor/lodash']) {
     await page.addScriptTag({ content: asset('js/' + source + '.js').toString() });
@@ -229,6 +229,11 @@ async function mailbox(page) {
     box.$onInit();
     root.$digest();
   });
+}
+
+async function mailbox(page) {
+  await page.evaluate(() => document.body.replaceChildren());
+  await setupMailbox(page);
   const menu = page.getByRole('menu');
   const item = name => menu.getByRole('menuitem', { name, exact: true });
   const open = (index = 0) => page.locator('.sg-message-list-item button').nth(index).click({ button: 'right' });
@@ -341,12 +346,24 @@ async function disconnect(browser) {
     if (url === origin + '/SOGo/') return route.fulfill({ contentType: 'text/html', body: '<form name="loginForm"></form>' });
     return route.abort();
   });
-  for (const pathType of ['native', 'proxy']) {
+  for (const pathType of ['native', 'proxy', 'virtual', 'failed-cleanup', 'slow-cleanup']) {
     await page.goto(origin + folder + 'Mail/view');
+    if (pathType !== 'native') await setupMailbox(page);
     await page.evaluate(({ folder, pathType }) => {
       window.UserLogoffPath = pathType === 'native' ? '../logoff' : '';
       window.UserFolderURL = folder;
-      if (pathType === 'proxy') document.querySelector('a').removeAttribute('onclick');
+      if (pathType === 'native') return;
+      document.querySelector('a').removeAttribute('onclick');
+      const box = window.$mailboxController;
+      box.service.$virtualMode = pathType === 'virtual';
+      window.name = '';
+      box.selectedFolder.$compact = () => {
+        window.name += 'compact ';
+        if (pathType === 'failed-cleanup') return Promise.reject(new Error('offline'));
+        if (pathType === 'slow-cleanup') return new Promise(() => {});
+        return new Promise(resolve => { window.finishCleanup = resolve; });
+      };
+      window.addEventListener('beforeunload', () => { window.name += 'other-handler '; });
     }, { folder, pathType });
     await page.addScriptTag({ path: path.join(config, 'custom-sogo.js') });
     const icon = page.locator('md-icon');
@@ -360,8 +377,28 @@ async function disconnect(browser) {
       assert.deepEqual(requests.splice(0), [['POST', origin + handler, '1']]);
       fail = false;
     }
+    if (pathType === 'proxy') {
+      // The real MailboxController should still compact on ordinary navigation.
+      assert.equal(await page.evaluate(() => {
+        window.dispatchEvent(new Event('beforeunload'));
+        const result = window.name;
+        window.name = '';
+        window.finishCleanup();
+        delete window.finishCleanup;
+        return result;
+      }), 'compact other-handler ');
+    }
     await icon.evaluate(node => { node.click(); node.click(); });
-    await page.locator('form[name=loginForm]').waitFor({ state: 'attached' });
+    if (pathType === 'proxy') {
+      await page.waitForFunction(() => !!window.finishCleanup);
+      assert.deepEqual(requests, []);
+      await page.evaluate(() => window.finishCleanup());
+    }
+    await page.locator('form[name=loginForm]').waitFor({ state: 'attached', timeout: 8000 });
+    if (pathType !== 'native') {
+      assert.equal(await page.evaluate(() => window.name),
+        pathType === 'virtual' ? 'other-handler ' : 'compact other-handler ', pathType);
+    }
     assert.deepEqual(requests.splice(0), [
       ['POST', origin + handler, '1'], ['GET', origin + folder + 'logoff', undefined],
       ['GET', origin + '/SOGo/', undefined]
@@ -369,7 +406,7 @@ async function disconnect(browser) {
   }
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('Disconnect: native and proxy logoff, unsaved preferences, retry and double click passed.');
+  console.log('Disconnect: native/proxy, virtual, cleanup order, failure, timeout, preferences, retry and double click passed.');
 }
 
 async function main() {

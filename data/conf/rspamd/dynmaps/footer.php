@@ -77,14 +77,16 @@ try {
   ));
   $footer = $stmt->fetch(PDO::FETCH_ASSOC);
 
-  // check if the sender is excluded
-  if (in_array($from, json_decode($footer['mbox_exclude']))){
-    $footer = false;
+  if (!$footer) {
+    echo $empty_footer;
+    exit;
   }
-  if (in_array($domain, json_decode($footer['alias_domain_exclude']))){
-    $footer = false;
-  }
-  if (empty($footer)){
+
+  // Do not apply a footer if its exclusions cannot be evaluated.
+  $mailboxes = json_decode($footer['mbox_exclude'] ?? '');
+  $aliases = json_decode($footer['alias_domain_exclude'] ?? '');
+  if (!is_array($mailboxes) || !is_array($aliases) ||
+      in_array($from, $mailboxes, true) || in_array($domain, $aliases, true)) {
     echo $empty_footer;
     exit;
   }
@@ -96,7 +98,7 @@ try {
   $stmt->execute(array(
     ':username' => $username
   ));
-  $custom_attributes = $stmt->fetch(PDO::FETCH_ASSOC)['custom_attributes'];
+  $custom_attributes = $stmt->fetchColumn();
   if (empty($custom_attributes)){
     $custom_attributes = (object)array();
   }

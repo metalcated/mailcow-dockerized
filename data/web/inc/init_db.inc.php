@@ -1217,6 +1217,11 @@ function init_db_schema()
         $stmt = $pdo->query("SHOW COLUMNS FROM `" . $table . "`");
         $cols_in_table = $stmt->fetchAll(PDO::FETCH_ASSOC);
         while ($row = array_shift($cols_in_table)) {
+          // Optional Postfix migration: retain policy values during a legacy schema repair.
+          if (($table === 'alias' && $row['Field'] === 'sender_allowed') ||
+              ($table === 'spamalias' && $row['Field'] === 'permanent')) {
+            continue;
+          }
           if (!array_key_exists($row['Field'], $properties['cols'])) {
             $pdo->query("ALTER TABLE `" . $table . "` DROP COLUMN `" . $row['Field'] . "`;");
           }
