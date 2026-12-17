@@ -18,6 +18,7 @@ from modules.DockerApi import DockerApi
 MODULE_HASHES = {
     "2.12": "2e9f2fc8f44902e40fce5842fe230bec539f320039e9c05c3dbc7e9d9b412ca2",
     "2.16": "7a28cea7bd3b54ab2bf27d66ab25d9d24176327dde570856cd7bdcf8ccf88c74",
+    "2.17": "e0fbd4cc5fc6f43334058b890112403d50d0bbeeb555d86e9cfb0b579122e10b",
 }
 
 
@@ -47,7 +48,8 @@ async def mailbox_fixture(version):
     main.dockerapi = DockerApi(None, client, None, logging.getLogger("fixture"))
     owner = "owner@example.test"
     user = "reader@example.test"
-    separator = ["--"] if version == "2.16" else []
+    supports_groups = version in ("2.16", "2.17")
+    separator = ["--"] if supports_groups else []
 
     async def dispatch(task, **fields):
         request = Request(dict(cmd="doveadm", task=task, **fields))
@@ -65,12 +67,12 @@ async def mailbox_fixture(version):
     assert command() == ["/usr/bin/doveadm", "sieve", "get", "-u", owner] + separator + ["My filter"]
 
     acl = f"ID Rights\nuser={user} lookup read\n"
-    if version == "2.16":
+    if supports_groups:
         acl += "group=staff lookup read\n"
     container.exec_run.side_effect = [result(b"Project mail\n"), result(acl.encode())]
     entries = await dispatch("get_acl", id=owner)
     assert command() == ["doveadm", "acl", "get", "-u", owner] + separator + ["Project mail"]
-    expected = [user, "group=staff"] if version == "2.16" else [user]
+    expected = [user, "group=staff"] if supports_groups else [user]
     assert [entry["id"] for entry in entries] == expected
     for entry in entries:
         identity = "user=" + user if entry["id"] == user else entry["id"]
