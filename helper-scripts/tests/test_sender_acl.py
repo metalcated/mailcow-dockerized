@@ -33,6 +33,7 @@ CREATE TABLE tags_mailbox (username varchar(255), tag_name varchar(255));
 CREATE TABLE tags_domain (domain varchar(255), tag_name varchar(255));
 CREATE TABLE alias (address varchar(255), `goto` varchar(255), domain varchar(255), active int);
 INSERT INTO alias VALUES ('fixed@one.test','box@one.test','one.test',1);
+ALTER TABLE alias ADD public_comment text, ADD private_comment text, ADD sogo_visible int;
 CREATE TABLE sender_acl (logged_in_as varchar(255), send_as varchar(255), external int DEFAULT 0);
 """
 
@@ -104,6 +105,33 @@ try {
         if role == "domainadmin":
             self.assertEqual(view["sender_acl_domains"]["selectable"], [])
         return messages, view["external_sender_aliases"]
+
+    def test_address_validation_and_catchall(self):
+        code = """<?php
+ini_set('display_errors', 'stderr');
+$pdo = new PDO('mysql:host=127.0.0.1;dbname=fixture', 'root', '');
+putenv('SKIP_SOGO=y');
+$_SESSION = ['mailcow_cc_role'=>'admin', 'mailcow_cc_username'=>'manager'];
+function ratelimit() { return false; }
+""" + fixture("inc/functions.inc.php") + fixture("inc/functions.mailbox.inc.php") + r"""
+$pdo->beginTransaction();
+$parts = ['first.last', "o'neil", 'sales+tag', '"quoted"', "bad\n", '', null, []];
+$valid = array_map('is_valid_local_part', $parts);
+$add = mailbox('add', 'mailbox', ['domain'=>'one.test','local_part'=>'"quoted"']);
+$rename = mailbox('edit', 'mailbox_rename', ['domain'=>'one.test','old_local_part'=>'box',
+  'new_local_part'=>'"quoted"', 'create_alias'=>1]);
+mailbox('add', 'alias', ['address'=>'@one.test,sales+tag@one.test,"quoted"@one.test',
+  'goto'=>'box@one.test','active'=>1,'sogo_visible'=>1,'goto_spam'=>0,'goto_ham'=>0,
+  'goto_null'=>0,'private_comment'=>'','public_comment'=>'']);
+$rows = $pdo->query('SELECT address FROM alias ORDER BY address')->fetchAll(PDO::FETCH_COLUMN);
+$pdo->rollBack();
+echo json_encode([$valid, $add, $rename, $rows]);
+"""
+        report = run("docker", "run", "--rm", "--pull=never", "--network=container:" + self.db,
+                     "-i", "--entrypoint", "php", IMAGE, input=code)
+        self.assertEqual(json.loads(report), [
+            [True, True, True, False, False, False, False, False], False, False,
+            ["@one.test", "fixed@one.test", "sales+tag@one.test"]])
 
     def test_hosted_and_alias_domains_across_admin_scopes(self):
         for role in ("domainadmin", "admin"):
