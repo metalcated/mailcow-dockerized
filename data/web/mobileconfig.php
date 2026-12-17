@@ -39,7 +39,7 @@ if (isset($_GET['only_email'])) {
   $onlyEmailAccount = false;
   $description = 'IMAP, CalDAV, CardDAV'; 
 }
-if (isset($_GET['app_password'])) {
+if (isset($_GET['app_password']) && in_array($_SESSION['acl']['app_passwds'] ?? null, array(1, '1'), true)) {
   $app_password = true;
   $description .= ' with application password';
   
@@ -63,7 +63,10 @@ if (isset($_GET['app_password'])) {
   if (!$onlyEmailAccount) {
       $attr['protocols'][] = 'dav_access';
   }
-  app_passwd("add", $attr);
+  if (app_passwd("add", $attr) === false) {
+    http_response_code(403);
+    exit;
+  }
   $password = htmlspecialchars($password, ENT_NOQUOTES);
 } else {
   $app_password = false;

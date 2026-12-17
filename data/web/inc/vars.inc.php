@@ -153,6 +153,10 @@ $SESSION_LIFETIME = 10800;
 // Label for OTP devices
 $OTP_LABEL = "mailcow UI";
 
+// Failed web second factors per account, counted from the first failure (seconds).
+$TFA_MAX_FAILS = 10;
+$TFA_FAIL_WINDOW = 900;
+
 // How long to wait (in s) for cURL Docker requests
 $DOCKER_TIMEOUT = 60;
 

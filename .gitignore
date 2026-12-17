@@ -53,6 +53,7 @@ data/conf/sogo/custom-fulllogo.png
 data/gitea/
 data/gogs/
 data/hooks/dovecot/*
+!data/hooks/dovecot/secure-trim-logs.sh
 data/hooks/phpfpm/*
 data/hooks/postfix/*
 data/hooks/rspamd/*

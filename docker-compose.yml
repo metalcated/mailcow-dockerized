@@ -1,7 +1,7 @@
 services:
 
     unbound-mailcow:
-      image: ghcr.io/mailcow/unbound:1.25.1-1
+      image: ${UNBOUND_IMAGE:-ghcr.io/mailcow/unbound:1.26.3-1@sha256:78ae854afe13241d780802f3f60dbe34c978e1e8c003392a60a288425d9cd724}
       environment:
         - TZ=${TZ}
         - SKIP_UNBOUND_HEALTHCHECK=${SKIP_UNBOUND_HEALTHCHECK:-n}
@@ -42,7 +42,7 @@ services:
             - mysql
 
     redis-mailcow:
-      image: redis:7.4.8-alpine
+      image: ${REDIS_IMAGE:-redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2}
       entrypoint: ["/bin/sh","/redis-conf.sh"]
       volumes:
         - redis-vol-1:/data/
@@ -65,7 +65,7 @@ services:
             - redis
 
     clamd-mailcow:
-      image: ghcr.io/mailcow/clamd:1.71
+      image: ${CLAMD_IMAGE:-ghcr.io/mailcow/clamd:1.4.7-1@sha256:95d176cb4c066490433a58637ed48eb54915bacae0d3814c0fd93fba29da571d}
       restart: always
       depends_on:
         unbound-mailcow:
@@ -84,7 +84,7 @@ services:
             - clamd
 
     rspamd-mailcow:
-      image: ghcr.io/mailcow/rspamd:3.14.3-1
+      image: ${RSPAMD_IMAGE:-ghcr.io/mailcow/rspamd:4.3.2-1@sha256:1cb42d655b05d37111a2789d2839db58dc931126e77360588b7ad8c167eb0c69}
       stop_grace_period: 30s
       depends_on:
         - dovecot-mailcow
@@ -117,12 +117,14 @@ services:
             - rspamd
 
     php-fpm-mailcow:
-      image: ghcr.io/mailcow/phpfpm:8.2.29-2
+      image: ${PHPFPM_IMAGE:-ghcr.io/mailcow/phpfpm:8.2.36-1@sha256:a922ba78c485f658f8181a552ec009ea35d9a5f448cc13b881835ffb19e7ff9c}
       command: "php-fpm -d date.timezone=${TZ} -d expose_php=0"
       depends_on:
         - redis-mailcow
       volumes:
         - ./data/hooks/phpfpm:/hooks:Z
+        # Preserve legacy DB initialization; the upstream script expects spamalias.permanent.
+        - ./data/Dockerfiles/phpfpm/docker-entrypoint.sh:/docker-entrypoint.sh:ro,z
         - ./data/web:/web:z
         - ./data/conf/rspamd/dynmaps:/dynmaps:ro,z
         - ./data/conf/rspamd/custom/:/rspamd_custom_maps:z
@@ -183,8 +185,10 @@ services:
             - phpfpm
 
     sogo-mailcow:
-      image: ghcr.io/mailcow/sogo:5.12.9-1
+      image: ${SOGO_IMAGE:-ghcr.io/mailcow/sogo:5.12.14-1@sha256:38a7243e4b2c43fb48c67150cf1458bc7e3038c4135799bff1b857ef9d8ebab9}
       environment:
+        # Match this fork's init_db.inc.php. Keep its mount for 5.12.12 rollback.
+        - DB_VERSION=20112024_1105
         - DBNAME=${DBNAME}
         - DBUSER=${DBUSER}
         - DBPASS=${DBPASS}
@@ -379,7 +383,7 @@ services:
         - php-fpm-mailcow
         - sogo-mailcow
         - rspamd-mailcow
-      image: ghcr.io/mailcow/nginx:1.30.4-1
+      image: ${NGINX_IMAGE:-ghcr.io/mailcow/nginx:1.30.9-1@sha256:5154336ee62db163a18a06f3682fa8cdf6118cecee58ac1bf22cad30dd774549}
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254
       environment:
@@ -400,6 +404,8 @@ services:
         - NGINX_USE_PROXY_PROTOCOL=${NGINX_USE_PROXY_PROTOCOL:-n}
         - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       volumes:
+        # Keep the legacy IPv6 variable and renderer paired with this fork's templates.
+        - ./data/Dockerfiles/nginx/bootstrap.py:/bootstrap.py:ro,z
         - ./data/web:/web:ro,z
         - ./data/conf/rspamd/dynmaps:/dynmaps:ro,z
         - ./data/assets/ssl/:/etc/ssl/mail/:ro,z
@@ -480,7 +486,8 @@ services:
         - ./data/Dockerfiles/netfilter/modules/IPTables.py:/app/modules/IPTables.py:ro,z
 
     watchdog-mailcow:
-      image: ghcr.io/mailcow/watchdog:2.07
+      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.14@sha256:248f538ce900d3472cecb45e14a4ca2b21bfcd962236d2f4eb24ac884ec4800e}
+      command: ["/bin/bash", "${WATCHDOG_SCRIPT:-/watchdog-legacy-entrypoint.sh}"]
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254
       tmpfs:
@@ -490,6 +497,7 @@ services:
         - mysql-socket-vol-1:/var/run/mysqld/
         - postfix-vol-1:/var/spool/postfix
         - ./data/assets/ssl:/etc/ssl/mail/:ro,z
+        - ./data/Dockerfiles/watchdog/legacy-entrypoint.sh:/watchdog-legacy-entrypoint.sh:ro,z
       restart: always
       depends_on:
         - postfix-mailcow
@@ -505,8 +513,13 @@ services:
         - DBUSER=${DBUSER}
         - DBPASS=${DBPASS}
         - DBROOT=${DBROOT}
+        - DB_VERSION=20112024_1105
+        - DEV_MODE=n
+        - SKIP_OLEFY=n
         - USE_WATCHDOG=${USE_WATCHDOG:-n}
         - WATCHDOG_NOTIFY_EMAIL=${WATCHDOG_NOTIFY_EMAIL:-}
+        # Route hosted recipients internally. Set to n for upstream direct MX delivery.
+        - WATCHDOG_NOTIFY_LOCAL_POSTFIX=${WATCHDOG_NOTIFY_LOCAL_POSTFIX:-y}
         - WATCHDOG_NOTIFY_BAN=${WATCHDOG_NOTIFY_BAN:-y}
         - WATCHDOG_NOTIFY_START=${WATCHDOG_NOTIFY_START:-y}
         - WATCHDOG_SUBJECT=${WATCHDOG_SUBJECT:-Watchdog ALERT}
@@ -552,7 +565,7 @@ services:
             - watchdog
 
     dockerapi-mailcow:
-      image: ghcr.io/mailcow/dockerapi:2.11
+      image: ${DOCKERAPI_IMAGE:-ghcr.io/mailcow/dockerapi:2.17@sha256:8dde2c7c365b37260e93e4e150428245ab6f20d36519abb5ba362b20b268a9cd}
       security_opt:
         - label=disable
       restart: always
@@ -572,7 +585,7 @@ services:
             - dockerapi
 
     olefy-mailcow:
-      image: ghcr.io/mailcow/olefy:1.14
+      image: ${OLEFY_IMAGE:-ghcr.io/mailcow/olefy:1.16@sha256:6d1c87ba0d6524b6f9fe138b28034823ef6ba8df09fa3c3b7bd6dbe3cbd0e9b2}
       restart: always
       environment:
         - TZ=${TZ}

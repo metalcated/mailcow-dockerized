@@ -12,19 +12,28 @@ $is_internal_auth = (($_SERVER['SOGO_AUTH_INTERNAL'] ?? '') === '1');
 
 // validate credentials for basic auth requests
 if ($is_internal_auth && isset($_SERVER['PHP_AUTH_USER'])) {
+  // Only /sogo-auth-verify on the private listener replaces X-Real-IP with
+  // Nginx's resolved client address. Set it before session and login checks.
+  $client_ip = $_SERVER['HTTP_X_REAL_IP'] ?? '';
+  if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || !filter_var($client_ip, FILTER_VALIDATE_IP)) {
+    http_response_code(401);
+    exit('Invalid login');
+  }
+  $_SERVER['REMOTE_ADDR'] = $client_ip;
+
   // load prerequisites only when required
   require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/prerequisites.inc.php';
   $username = $_SERVER['PHP_AUTH_USER'];
   $password = $_SERVER['PHP_AUTH_PW'];
-  $is_eas = false;
-  $is_dav = false;
-  $original_uri = isset($_SERVER['HTTP_X_ORIGINAL_URI']) ? $_SERVER['HTTP_X_ORIGINAL_URI'] : '';
-  if (preg_match('/^(\/SOGo|)\/dav.*/', $original_uri) === 1) {
-    $is_dav = true;
+  // Nginx forwards the original request URI, not the normalized route.
+  $original_uri = $_SERVER['HTTP_X_ORIGINAL_URI'] ?? '';
+  $route_path = preg_replace('#/{2,}#', '/', rawurldecode(explode('?', $original_uri, 2)[0]));
+  if (preg_match('#(^|/)\.\.?(/|$)#', $route_path) === 1) {
+    http_response_code(401);
+    exit('Invalid login');
   }
-  elseif (preg_match('/^(\/SOGo|)\/Microsoft-Server-ActiveSync.*/', $original_uri) === 1) {
-    $is_eas = true;
-  }
+  $is_dav = preg_match('#^/(SOGo/)?dav#i', $route_path) === 1;
+  $is_eas = preg_match('#^/(SOGo/)?Microsoft-Server-ActiveSync#i', $route_path) === 1;
   $login_check = check_login($username, $password, array('dav' => $is_dav, 'eas' => $is_eas));
   if ($login_check === 'user') {
     header("X-User: $username");

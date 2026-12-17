@@ -24,6 +24,24 @@ Postfix, database schema, proxy, routing, and autodiscover changes are treated a
 
 This process does not imply that `legacy` automatically contains every upstream change or fixes every published CVE. Security changes are reviewed and tracked individually, and compatibility-sensitive changes remain pending until they can be validated without breaking the production mail workflow.
 
+[Administrator IP access](helper-scripts/admin-ip-access.md) limits management
+accounts to trusted networks while keeping mailbox self-service and SOGo public.
+
+### December 2026 checkpoint
+
+The [December maintenance record](helper-scripts/maintenance/2026-12-legacy.md)
+summarizes the cumulative October and December backports, tested image versions,
+production checks and rollback procedure. The tested deployment keeps the legacy
+database schema, Postfix and Dovecot. New Outlook was not retested in this cycle;
+new account setup remains a separate compatibility issue.
+
+Keep backups private (`umask 077`), but run Git working-tree updates in a
+subshell with `umask 022`. Check changed web files as the PHP worker before
+restarting services. A successful root-only syntax check can miss unreadable
+files and leave the UI returning empty HTTP 200 responses.
+
+The [October 29 staged maintenance handoff](helper-scripts/maintenance/2026-10-morning.md) records the accepted October 28 checkpoint, individually prepared follow-on branches, local test boundaries, live acceptance checks, recovery commands, and incompatible updates that remain on hold. Preparation branches are not production acceptance or permission to deploy every stage together.
+
 
 ## Want to support mailcow?
 
