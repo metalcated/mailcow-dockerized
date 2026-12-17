@@ -1393,6 +1393,42 @@ function set_tfa($_data) {
     break;
   }
 }
+function fido2_login_role($username) {
+  global $pdo;
+
+  // This UI shares one login route. A disabled admin must not fall back to a mailbox.
+  $stmt = $pdo->prepare("SELECT `superadmin`, `active` FROM `admin` WHERE `username` = :username");
+  $stmt->execute(array(':username' => $username));
+  $admin = $stmt->fetch(PDO::FETCH_ASSOC);
+  if ($admin !== false) {
+    if ((string)$admin['active'] !== '1') {
+      return false;
+    }
+    return match ((string)$admin['superadmin']) {
+      '1' => 'admin',
+      '0' => 'domainadmin',
+      default => false,
+    };
+  }
+
+  $stmt = $pdo->prepare("SELECT `mailbox`.`attributes` FROM `mailbox`
+      INNER JOIN `domain` ON `mailbox`.`domain` = `domain`.`domain`
+      WHERE `mailbox`.`kind` NOT REGEXP 'location|thing|group'
+        AND `mailbox`.`active` = '1'
+        AND `domain`.`active` = '1'
+        AND `mailbox`.`username` = :username");
+  $stmt->execute(array(':username' => $username));
+  $mailbox = $stmt->fetch(PDO::FETCH_ASSOC);
+  if (!$mailbox) {
+    return false;
+  }
+  // Legacy Mailcow has no restricted pending-update session. Use password login until updated.
+  $attributes = json_decode($mailbox['attributes'] ?? '{}', true);
+  if (!is_array($attributes) || !empty($attributes['shared']) || !empty($attributes['force_pw_update'])) {
+    return false;
+  }
+  return 'user';
+}
 function fido2($_data) {
   global $pdo;
   $_data_log = $_data;
@@ -1456,7 +1492,7 @@ function fido2($_data) {
       if (!isset($_data['cid']) || empty($_data['cid'])) {
         return false;
       }
-      $stmt = $pdo->prepare("SELECT `certificateSubject`, `username`, `credentialPublicKey`, SHA2(`credentialId`, 256) AS `cid` FROM `fido2` WHERE `credentialId` = :cid");
+      $stmt = $pdo->prepare("SELECT `certificateSubject`, `username`, `credentialPublicKey`, SHA2(`credentialId`, 256) AS `cid` FROM `fido2` WHERE `credentialId` = :cid AND `active` = '1'");
       $stmt->execute(array(':cid' => base64_decode($_data['cid'])));
       $row = $stmt->fetch(PDO::FETCH_ASSOC);
       if (empty($row) || empty($row['credentialPublicKey']) || empty($row['username'])) {

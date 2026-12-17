@@ -39,8 +39,8 @@ class FixtureStatement {
     return [];
   }
   function fetch($mode = null) {
-    if (strpos($this->sql, 'SELECT `superadmin` FROM `admin`') !== false) return $GLOBALS['fixture_role'] === 'user' ? false : ['superadmin'=>$GLOBALS['fixture_role'] === 'admin' ? 1 : 0];
-    if (strpos($this->sql, 'SELECT `username` FROM `mailbox`') !== false) return ['username'=>'user@example.test'];
+    if (strpos($this->sql, 'SELECT `superadmin`, `active` FROM `admin`') !== false) return $GLOBALS['fixture_role'] === 'user' ? false : ['active'=>1, 'superadmin'=>$GLOBALS['fixture_role'] === 'admin' ? 1 : 0];
+    if (strpos($this->sql, 'SELECT `mailbox`.`attributes` FROM `mailbox`') !== false) return ['attributes'=>'{}'];
     if (strpos($this->sql, 'FROM `api`') !== false) return ['api_key'=>'fictional', 'skip_ip_check'=>0, 'allow_from'=>$GLOBALS['fixture_api_ip'] ?? $_SERVER['REMOTE_ADDR'], 'access'=>$GLOBALS['fixture_api_access'] ?? 'ro'];
     $rows = $this->fetchAll($mode); return $rows[0] ?? false;
   }
@@ -182,15 +182,23 @@ eval('?>'.base64_decode('SESSIONS'));
                     code = r'''
 class FixtureWebAuthn {function processGet(...$args) {return true;}}
 $WebAuthn=new FixtureWebAuthn; $fixture_role=__ROLE__; $_SERVER['REMOTE_ADDR']=__ADDRESS__;
+$FIDO2_UV_FLAG_LOGIN='preferred'; $FIDO2_USER_PRESENT_FLAG=true;
+session_set_save_handler(function(){return true;},function(){return true;},function(){return '';},function(){return true;},function(){return true;},function(){return 0;});
+session_start();
+$before=session_id();
 $_SESSION=['challenge'=>'fictional'];
-register_shutdown_function(function(){echo "\n".json_encode(['status'=>http_response_code()?:200,'role'=>$_SESSION['mailcow_cc_role']??null]);});
+register_shutdown_function(function() use ($before) {
+  echo "\n".json_encode(['status'=>http_response_code()?:200,'role'=>$_SESSION['mailcow_cc_role']??null,
+    'renewed'=>session_status()===PHP_SESSION_ACTIVE && session_id()!==$before]);
+});
 eval(base64_decode('BLOCK'));
 '''.replace("__ROLE__", json.dumps(role)).replace("__ADDRESS__", json.dumps(address)).replace("BLOCK", encoded)
                     result = subprocess.run(PHP, input="<?php\n" + BOOT + "\n" + code, text=True, capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stdout[-1600:] + result.stderr[-1600:])
                     report = json.loads(result.stdout.strip().splitlines()[-1])
                     denied = role != "user" and address == "203.0.113.90"
-                    self.assertEqual(report, {"status": 403 if denied else 200, "role": None if denied else role})
+                    self.assertEqual(report, {"status": 403 if denied else 200, "role": None if denied else role,
+                                              "renewed": not denied})
 
     def test_domain_admin_sso_does_not_consume_token_outside_policy(self):
         triggers = source("triggers.inc.php")

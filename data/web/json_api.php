@@ -347,60 +347,46 @@ if (isset($_GET['query'])) {
       switch ($category) {
         case "fido2-args":
           header('Content-Type: application/json');
-          $post = trim(file_get_contents('php://input'));
-          if ($post) {
-            $post = json_decode($post);
+          $post = json_decode(file_get_contents('php://input'));
+          $return = new stdClass();
+          $return->success = false;
+          $challenge = $_SESSION['challenge'] ?? null;
+          unset($_SESSION['challenge']);
+          if (empty($challenge) || !is_string($post->id ?? null) || !is_string($post->clientDataJSON ?? null)
+              || !is_string($post->authenticatorData ?? null) || !is_string($post->signature ?? null)) {
+            echo json_encode($return);
+            exit;
           }
           $clientDataJSON = base64_decode($post->clientDataJSON);
           $authenticatorData = base64_decode($post->authenticatorData);
           $signature = base64_decode($post->signature);
-          $id = base64_decode($post->id);
-          $challenge = $_SESSION['challenge'];
           $process_fido2 = fido2(array("action" => "get_by_b64cid", "cid" => $post->id));
-          if ($process_fido2['pub_key'] === false) {
-            $return = new stdClass();
-            $return->success = false;
+          if (!$process_fido2) {
             echo json_encode($return);
             exit;
           }
           try {
-            $WebAuthn->processGet($clientDataJSON, $authenticatorData, $signature, $process_fido2['pub_key'], $challenge, null, $GLOBALS['FIDO2_UV_FLAG_LOGIN'], $GLOBALS['FIDO2_USER_PRESENT_FLAG']);
+            $verified = $WebAuthn->processGet($clientDataJSON, $authenticatorData, $signature, $process_fido2['pub_key'], $challenge, null, $GLOBALS['FIDO2_UV_FLAG_LOGIN'], $GLOBALS['FIDO2_USER_PRESENT_FLAG']);
           }
           catch (Throwable $ex) {
-            unset($process_fido2);
-            $return = new stdClass();
-            $return->success = false;
+            $verified = false;
+          }
+          if (!$verified) {
             echo json_encode($return);
             exit;
           }
-          $return = new stdClass();
-          $return->success = true;
-          $stmt = $pdo->prepare("SELECT `superadmin` FROM `admin` WHERE `username` = :username");
-          $stmt->execute(array(':username' => $process_fido2['username']));
-          $obj_props = $stmt->fetch(PDO::FETCH_ASSOC);
-          if ($obj_props['superadmin'] === 1) {
-            $_SESSION["mailcow_cc_role"] = "admin";
-          }
-          elseif ($obj_props['superadmin'] === 0) {
-            $_SESSION["mailcow_cc_role"] = "domainadmin";
-          }
-          else {
-            $stmt = $pdo->prepare("SELECT `username` FROM `mailbox` WHERE `username` = :username");
-            $stmt->execute(array(':username' => $process_fido2['username']));
-            $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($row['username'] == $process_fido2['username']) {
-              $_SESSION["mailcow_cc_role"] = "user";
-            }
-          }
-          if (empty($_SESSION["mailcow_cc_role"])) {
+          $role = fido2_login_role($process_fido2['username']);
+          if (!$role || !session_regenerate_id(true)) {
             session_unset();
             session_destroy();
+            echo json_encode($return);
             exit;
           }
+          $_SESSION["mailcow_cc_role"] = $role;
           mailcow_enforce_admin_session_ip();
           $_SESSION["mailcow_cc_username"] = $process_fido2['username'];
           $_SESSION["fido2_cid"] = $process_fido2['cid'];
-          unset($_SESSION["challenge"]);
+          $return->success = true;
           $_SESSION['return'][] =  array(
             'type' => 'success',
             'log' => array("fido2_login"),
