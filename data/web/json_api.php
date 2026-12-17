@@ -19,7 +19,7 @@ function api_log($_data) {
     if ($value) {
       if (is_array($value)) unset($value["csrf_token"]);
       foreach ($value as $key => &$val) {
-        if(preg_match("/pass/i", $key)) {
+        if ($key === 'private_key_file' || preg_match("/pass/i", $key)) {
           $val = '*';
         }
       }
