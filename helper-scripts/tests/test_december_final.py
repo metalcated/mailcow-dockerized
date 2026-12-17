@@ -1,0 +1,292 @@
+"""Offline December image rehearsals. Expected failures document why tag-only updates are held."""
+
+import os
+import re
+import time
+import unittest
+import uuid
+
+from test_phpfpm_legacy_update import ROOT, run
+from test_redis_legacy_update import IMAGE as REDIS
+from test_sender_acl import SCHEMA
+from test_unbound_legacy_update import SECURITY_IMAGE as UNBOUND
+
+
+DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-2@sha256:4b351795c1e08f52c6ea5de23054fb7ff94d144ff3263821178cc4f883b6f0e1"
+POST = "ghcr.io/mailcow/postfix:1.80@sha256:42d375c15eab3230f9c1f0f96698d7dc621dea6fe1bbb78293172f1ed312aad5"
+ACME = "ghcr.io/mailcow/acme:1.92@sha256:72e91064e311998d91246a656e4cc36a4e6fdb89e13434fd0d53ba090d892068"
+NET = "ghcr.io/mailcow/netfilter:1.64@sha256:a6c7f44c10c5edf01afa1bb155d1d42e2b04f81284a738a2d5643c834c33a143"
+NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-6@sha256:e20a63a072150b73737d484f9abd4d2ae0dbc47c3a2dc99b0dc9774dce2dd503"
+NEW_POST = "ghcr.io/mailcow/postfix:3.10.13-2@sha256:e09eb576c58bbb88d577192904275266d3f7520feed39811700991ade95e96ec"
+TLS = "ghcr.io/mailcow/postfix-tlspol:1.14.5@sha256:c5a1f0ddf348bcd74f5ef7049b1f005fe440e9e83a48ae0e90d7b27637dea209"
+NEW_ACME = "ghcr.io/mailcow/acme:2.00@sha256:60bb2831604cd8f2c959673658df79d35d3bf675eb2709c611617aefcabe46e3"
+NEW_NET = "ghcr.io/mailcow/netfilter:1.67@sha256:0a43e9918bff57da13788abe1d69693f77e5e46dfaff2667d97300a1d2aa9d22"
+
+ENABLED = os.getenv("MAILCOW_TEST_DECEMBER_RUNTIME") == "1"
+FIXTURES = ROOT / "helper-scripts/tests"
+SQL = """
+UPDATE domain SET active=1, backupmx=0;
+ALTER TABLE alias_domain ADD active int DEFAULT 1;
+ALTER TABLE alias ADD id int AUTO_INCREMENT PRIMARY KEY;
+ALTER TABLE mailbox ADD mailbox_path_prefix varchar(255) DEFAULT '/var/vmail/', ADD password text;
+UPDATE mailbox SET attributes='{"mailbox_format":"maildir:"}', password='{PLAIN}fixture-only';
+ALTER TABLE sasl_log ADD app_password int, ADD real_rip varchar(64);
+CREATE TABLE app_passwd (id int, mailbox text, password text, active int, domain text, imap_access int, smtp_access int);
+CREATE TABLE transports (destination text, nexthop text, active int);
+INSERT INTO transports VALUES ('one.test','[relay.invalid]',1);
+CREATE TABLE tls_policy_override (dest text, policy text, parameters text, active int);
+INSERT INTO tls_policy_override VALUES ('one.test','encrypt','',1);
+INSERT INTO spamalias VALUES ('live@one.test','box@one.test',UNIX_TIMESTAMP()+600),
+  ('expired@one.test','box@one.test',1);
+"""
+
+
+def image_run(image, command, *args, network="none", platform="linux/amd64"):
+    return run("docker", "run", "--rm", "--pull=never", "--platform", platform,
+               "--network", network, "--memory=256m", *args, "--entrypoint", "sh",
+               image, "-ec", command)
+
+
+def start(test, *args, network="none"):
+    name = "mailcow-dec-fixture-" + uuid.uuid4().hex
+    run("docker", "run", "--rm", "--pull=never", "--network", network, "--memory=512m",
+        "--name", name, "-d", *args)
+    test.addCleanup(run, "docker", "stop", "-t", "3", name)
+    return name
+
+
+@unittest.skipUnless(ENABLED, "Enable disposable December SQL fixtures")
+class MailDatabase(unittest.TestCase):
+    def setUp(self):
+        db = start(self, "--tmpfs", "/var/lib/mysql", "-v", "/run/mysqld", "-v", "/fixture-mail",
+                   "-e", "MARIADB_USER=fixture", "-e", "MARIADB_PASSWORD=fixture",
+                   "-e", "MARIADB_ROOT_PASSWORD=fixture-only", "-e", "MARIADB_DATABASE=fixture",
+                   "mariadb:10.11", "--skip-networking", "--event-scheduler=ON",
+                   "--innodb-buffer-pool-size=32M")
+        self.cli = ["docker", "exec", "-i", db, "mariadb", "--protocol=socket", "-BN",
+                    "-ufixture", "-pfixture", "fixture"]
+        for _ in range(60):
+            if run("docker", "exec", db, "cat", "/proc/1/comm").strip() == "mariadbd":
+                try:
+                    self.sql("SELECT 1")
+                    break
+                except AssertionError:
+                    pass
+            time.sleep(.5)
+        else:
+            self.fail("Fixture database not ready")
+        self.sql(SCHEMA + SQL)
+
+        def anonymous_volume(path):
+            volume = run("docker", "inspect", "-f", '{{range .Mounts}}{{if eq .Destination "' +
+                         path + '"}}{{.Name}}{{end}}{{end}}', db).strip()
+            self.assertRegex(volume, r"^[a-f0-9]{64}$")
+            return volume
+
+        self.socket_mount = anonymous_volume("/run/mysqld") + ":/var/run/mysqld:ro"
+        self.mail_mount = anonymous_volume("/fixture-mail") + ":/var/vmail"
+
+    def sql(self, query):
+        return run(*self.cli, input=query).strip()
+
+    def test_postfix_generated_maps_upgrade_and_rollback(self):
+        self.maps(POST, "legacy")
+        self.maps(NEW_POST, "incompatible")
+        self.sql("""
+            ALTER TABLE spamalias ADD permanent TINYINT(1) NOT NULL DEFAULT 0;
+            ALTER TABLE alias ADD sender_allowed TINYINT(1) NOT NULL DEFAULT 1;
+            INSERT INTO spamalias VALUES ('keep@one.test','box@one.test',1,1);
+            CREATE EVENT clean_spamalias ON SCHEDULE EVERY 1 DAY DO
+              DELETE FROM spamalias WHERE validity < UNIX_TIMESTAMP() AND permanent=0;
+        """)
+        for _ in range(24):
+            if self.sql("SELECT COUNT(*) FROM spamalias WHERE address='expired@one.test'") == "0":
+                break
+            time.sleep(.25)
+        self.assertEqual(self.sql("SELECT address,permanent FROM spamalias ORDER BY address"),
+                         "keep@one.test\t1\nlive@one.test\t0")
+        self.maps(NEW_POST, "upgraded")
+        self.sql("UPDATE alias SET sender_allowed=0 WHERE address='fixed@one.test'")
+        self.maps(NEW_POST, "restricted")
+        # The old maps ignore both features. Revert fixture policy before rollback.
+        self.sql("UPDATE alias SET sender_allowed=1")
+        self.maps(POST, "legacy")
+        self.assertEqual(self.sql("SELECT permanent FROM spamalias WHERE address='keep@one.test'"), "1")
+        self.maps(NEW_POST, "upgraded")
+
+    def maps(self, image, mode):
+        # Render only the selected map definitions, never the image's full entrypoint.
+        image_run(image, r"""
+            mkdir -p /opt/postfix/conf
+            cd /opt/postfix/conf
+            touch main.cf master.cf
+            for name in virtual_spamalias_maps virtual_sender_acl virtual_domains_maps \
+                        virtual_mailbox_maps transport_maps tls_policy_override_maps; do
+              awk -v f="/sql/mysql_$name.cf" 'index($0,f) && /^cat <<EOF/ {body=1;next}
+                  body && /^EOF$/ {exit} body' /opt/postfix.sh |
+                sed -E 's/[$][{]DB(USER|PASS|NAME)[}]/fixture/g' > "$name"
+              grep -q '^query = ' "$name"
+            done
+            lookup() { postmap -q "$2" "mysql:$PWD/$1"; }
+            miss() {
+              rc=0
+              result=$(lookup "$1" "$2" 2>&1) || rc=$?
+              test "$rc" = 1 && test -z "$result" || exit 1
+            }
+            test "$(lookup virtual_domains_maps one.test)" = one.test
+            test "$(lookup virtual_mailbox_maps box@one.test)" = 'maildir:/var/vmail/one.test/box/'
+            test "$(lookup transport_maps one.test)" = 'smtp_via_transport_maps:[relay.invalid]'
+            test "$(lookup tls_policy_override_maps one.test | xargs)" = encrypt
+            if [ "$MODE" = incompatible ]; then
+              lookup virtual_spamalias_maps live@one.test 2>&1 | grep -q "Unknown column 'permanent'"
+              lookup virtual_sender_acl fixed@one.test 2>&1 | grep -q "Unknown column 'sender_allowed'"
+              exit 0
+            fi
+            test "$(lookup virtual_spamalias_maps live@one.test)" = box@one.test
+            miss virtual_spamalias_maps expired@one.test
+            if [ "$MODE" = restricted ]; then
+              miss virtual_sender_acl fixed@one.test
+            else
+              test "$(lookup virtual_sender_acl fixed@one.test)" = box@one.test
+            fi
+            if [ "$MODE" = legacy ]; then
+              miss virtual_spamalias_maps keep@one.test
+            else
+              test "$(lookup virtual_spamalias_maps keep@one.test)" = box@one.test
+            fi
+        """, "-v", self.socket_mount, "-e", "MODE=" + mode)
+
+    def test_dovecot_userdb_auth_and_rollback(self):
+        def query(image):
+            return image_run(image, "grep '^user_query = ' /docker-entrypoint.sh").strip()
+
+        legacy, candidate = query(DOVE), query(NEW_DOVE)
+        self.assertIn("mailbox_group_member", candidate)
+        rendered = candidate.split(" = ", 1)[1].replace("%u", "box@one.test")
+        with self.assertRaisesRegex(AssertionError, "1146.*mailbox_group"):
+            self.sql(rendered)
+        config = (ROOT / "data/conf/dovecot/dovecot.conf").read_text()
+        auth = "\n".join(re.findall(r"^passdb \{\n.*?^\}", config, re.M | re.S))
+        self.assertEqual(auth.count("driver = lua"), 2)
+        # Scope the candidate image's connector setting to this socket-only test.
+        for step, image in enumerate((DOVE, NEW_DOVE, DOVE)):
+            with self.subTest(image=image):
+                image_run(image, r"""
+                  mkdir -p /etc/dovecot/auth /var/vmail /var/vmail_index /var/volatile
+                  chown vmail:vmail /var/vmail /var/vmail_index /var/volatile
+                  touch /etc/dovecot/dovecot-master.passwd
+                  printf '%s\n' 'driver = mysql' \
+                    'connect = host=/var/run/mysqld/mysqld.sock dbname=fixture user=fixture password=fixture' \
+                    "$USER_QUERY" > /etc/dovecot/fixture.sql
+                  printf '%s\n' 'protocols = imap' 'listen = 127.0.0.1' 'ssl = no' \
+                    'log_path = /dev/stderr' "import_environment = DBUSER DBPASS DBNAME $EXTRA" \
+                    'auth_master_user_separator = *' 'mail_home = /var/vmail/%d/%n' "$PASSDB" \
+                    'userdb {' '  driver = sql' '  args = /etc/dovecot/fixture.sql' '}' \
+                    > /etc/dovecot/dovecot.conf
+                  dovecot
+                  for service in imap smtp; do
+                    doveadm auth test -x service="$service" -x rip=127.0.0.1 box@one.test fixture-only |
+                      grep -q 'auth succeeded'
+                  done
+                  doveadm user -f mail box@one.test | grep -q '^maildir:/var/vmail/one.test/box/'
+                  python3 - <<'PY'
+import imaplib, os
+step = int(os.environ["STEP"])
+with imaplib.IMAP4("127.0.0.1", timeout=10) as box:
+    box.login("box@one.test", "fixture-only")
+    if step < 2:
+        msg = b"Subject: fixture-%d\r\n\r\nOffline mail.\r\n" % step
+        assert box.append("INBOX", None, None, msg)[0] == "OK"
+    assert box.select("INBOX", readonly=True)[1] == [str(min(step+1, 2)).encode()]
+    for i in range(min(step+1, 2)):
+        assert box.search(None, "SUBJECT", "fixture-%d" % i)[1][0]
+PY
+                  dovecot stop
+                """, "-v", self.socket_mount, "-v", self.mail_mount, "-e", f"STEP={step}",
+                     "-v", f"{ROOT}/data/conf/dovecot/auth/passwd-verify.lua:/etc/dovecot/auth/passwd-verify.lua:ro",
+                     "-e", "PASSDB=" + auth,
+                     "-e", "USER_QUERY=" + legacy.replace("${MAILDIR_SUB}", ""),
+                     "-e", "DBUSER=fixture", "-e", "DBNAME=fixture", "-e", "DBPASS=fixture",
+                     "-e", "EXTRA=" + ("MARIADB_TLS_DISABLE_PEER_VERIFICATION" if image == NEW_DOVE else ""))
+
+
+@unittest.skipUnless(ENABLED, "Enable disposable December network fixtures")
+class ServiceChecks(unittest.TestCase):
+    def setUp(self):
+        name = start(self, REDIS, "redis-server", "--bind", "127.0.0.1",
+                     "--save", "", "--appendonly", "no")
+        self.network = "container:" + name
+        for _ in range(40):
+            try:
+                if run("docker", "exec", name, "redis-cli", "PING").strip() == "PONG":
+                    break
+            except AssertionError:
+                pass
+            time.sleep(.15)
+        else:
+            self.fail("Offline Redis did not start")
+
+    def test_nftables_rollback_and_rule_migration(self):
+        # Netlink requires a native image, never host networking or privileged mode.
+        arch = run("docker", "version", "--format", "{{.Server.Arch}}").strip()
+        for image, step in [(NET, "before"), (NEW_NET, "candidate"), (NET, "rollback")]:
+            output = image_run(image, 'python /app/december_netfilter_fixture.py "$STEP"',
+                               "-e", "STEP=" + step, "--cap-add=NET_ADMIN",
+                               "-v", f"{FIXTURES}/december_netfilter_fixture.py:/app/december_netfilter_fixture.py:ro",
+                               network=self.network, platform="linux/" + arch)
+            self.assertIn(step + " verified", output)
+
+    def test_tls_policy_socketmap(self):
+        # A static DNS zone without MTA-STS should leave the Postfix policy unchanged.
+        dns = start(self, "--platform=linux/amd64", "--entrypoint", "sh", UNBOUND, "-ec", """
+            printf '%s\\n' 'server:' '  interface: 127.0.0.1' '  do-ip6: no' \
+              '  local-zone: "test." static' '  local-data: "one.test. 60 IN A 192.0.2.1"' \
+              > /tmp/dns.conf
+            exec unbound -d -c /tmp/dns.conf
+        """, network=self.network)
+        policy = start(self, "--platform=linux/amd64", "--entrypoint", "sh", TLS, "-ec", """
+            mkdir -p /var/lib/postfix-tlspol
+            sed -n '/^server:$/,/^EOF$/p' /opt/postfix-tlspol.sh |
+              sed -e '/^EOF$/d' -e 's/127.0.0.11:/127.0.0.1:/' -e 's/log-level:.*/log-level: info/' \
+              > /tmp/policy.yaml
+            exec /usr/local/bin/postfix-tlspol -config /tmp/policy.yaml
+        """, network=self.network)
+        try:
+            for _ in range(20):
+                try:
+                    answer = run("docker", "exec", policy, "dig", "@127.0.0.1", "one.test",
+                                 "+short", "+time=1", "+tries=1")
+                    if answer.strip() == "192.0.2.1":
+                        break
+                except AssertionError:
+                    pass
+                time.sleep(.2)
+            else:
+                self.fail("Local DNS not ready")
+            image_run(NEW_POST, r"""
+                mkdir -p /opt/postfix/conf
+                cd /opt/postfix/conf
+                touch main.cf master.cf
+                for attempt in 1 2; do
+                  rc=0
+                  output=$(timeout 12 postmap -q one.test socketmap:inet:127.0.0.1:8642:QUERYwithTLSRPT 2>&1) || rc=$?
+                  test "$rc" = 1 && test -z "$output" || { echo "$rc: $output"; exit 1; }
+                done
+            """, network=self.network)
+            image_run(NEW_POST, "sh /smtp-test.sh", "-v",
+                      f"{FIXTURES}/december_smtp_fixture.sh:/smtp-test.sh:ro", network=self.network)
+        except AssertionError as error:
+            self.fail(f"{error}\n{run('docker', 'logs', dns)}\n{run('docker', 'logs', policy)}")
+
+    def test_disabled_acme_rollback(self):
+        for image in (ACME, NEW_ACME, ACME):
+            output = image_run(image, r"""
+                rc=0
+                timeout 4 bash /srv/acme.sh 2>&1 || rc=$?
+                echo "exit=$rc"
+            """, "-e", "SKIP_LETS_ENCRYPT=y", "-e", "MAILCOW_HOSTNAME=mail.example.test",
+                "-e", "REDIS_SLAVEOF_IP=127.0.0.1", "-e", "REDIS_SLAVEOF_PORT=6379",
+                "-e", "REDISPASS=", network=self.network)
+            self.assertIn("SKIP_LETS_ENCRYPT=y", output)
+            self.assertNotIn("Waiting for Docker API", output)
+            self.assertRegex(output, r"exit=4\b" if image == NEW_ACME else r"exit=(124|143)\b")
