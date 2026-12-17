@@ -32,8 +32,9 @@ accounts to trusted networks while keeping mailbox self-service and SOGo public.
 The [December maintenance record](helper-scripts/maintenance/2026-12-legacy.md)
 summarizes the cumulative October and December backports, tested image versions,
 production checks and rollback procedure. The tested deployment keeps the legacy
-database schema, Postfix and Dovecot. New Outlook was not retested in this cycle;
-new account setup remains a separate compatibility issue.
+database schema, Postfix and Dovecot. The operator confirmed existing Outlook
+connections after the PHP and socket updates. New account setup remains a
+separate compatibility check.
 
 The [PHP 8.5 follow-up](helper-scripts/maintenance/2026-12-php85.md) pins
 PHP-FPM 8.5.14-1 with the legacy startup script and documents the tested
@@ -41,6 +42,10 @@ PHP-FPM 8.5.14-1 with the legacy startup script and documents the tested
 The [MariaDB socket backport](helper-scripts/maintenance/2026-12-mariadb-socket.md)
 keeps the socket directory writable only for MariaDB while allowing normal
 SQL queries and updates from all six clients.
+
+The [December final phase](helper-scripts/maintenance/2026-12-final.md)
+groups the footer and SOGo Disconnect fixes, production Git verification,
+and the compatibility checks required before replacing the remaining images.
 
 Keep backups private (`umask 077`), but run Git working-tree updates in a
 subshell with `umask 022`. Check changed web files as the PHP worker before
