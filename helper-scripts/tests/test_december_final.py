@@ -90,6 +90,64 @@ class MailDatabase(unittest.TestCase):
     def sql(self, query):
         return run(*self.cli, input=query).strip()
 
+    def test_dovecot_startup_sync_and_trim(self):
+        schema = (ROOT / "data/web/inc/init_db.inc.php").read_text().split('"imapsync" => array(', 1)[1]
+        cols = re.findall(r'"(\w+)" => "([^"]+)"', schema.split('"keys" =>', 1)[0])
+        self.sql("CREATE TABLE imapsync (" + ", ".join(name + " " + definition for name, definition in cols)
+                 + ", PRIMARY KEY (id));" + """
+            CREATE TABLE versions(application VARCHAR(50) PRIMARY KEY,version VARCHAR(100));
+            INSERT INTO versions VALUES ('db_schema','20112024_1105');
+            INSERT INTO imapsync(user1,user2,password1,host1,port1,mins_interval,active,dry)
+              VALUES ('src','box@one.test','fixture','127.0.0.1',993,60,1,1);
+        """)
+        redis = start(self, REDIS, "redis-server", "--bind", "127.0.0.1", "--requirepass", "fixture")
+
+        def boot():
+            return image_run(NEW_DOVE, r"""
+                mkdir -p /etc/dovecot/auth /etc/phpfpm /templates /etc/ssl/mail /mail_crypt /var/vmail_index
+                cp /src/dovecot.folders.conf /src/global_sieve_* /etc/dovecot/
+                cp /src/auth/passwd-verify.lua /etc/dovecot/auth/
+                touch /templates/quarantine.tpl /dev/console /etc/dovecot/extra.conf
+                openssl req -subj /CN=mail.test -newkey rsa:2048 -nodes -x509 -days 1 \
+                  -out /etc/ssl/mail/cert.pem -keyout /etc/ssl/mail/key.pem 2>/dev/null
+                openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048 -out /etc/ssl/mail/dhparams.pem
+                # External DNS and spam-rule downloads are unavailable in this namespace.
+                printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/dig
+                printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/curl
+                chmod 755 /usr/local/bin/dig /usr/local/bin/curl
+                timeout 90 python3 /opt/legacy-dovecot.py /bin/true
+                doveconf -n >/dev/null
+                if grep -q mailbox_group /etc/dovecot/sql/dovecot-dict-sql-userdb.conf; then exit 1; fi
+                cmp /expected /usr/local/bin/trim_logs.sh
+                gosu vmail /usr/local/bin/trim_logs.sh
+                gosu nobody /usr/local/bin/legacy-sync.py
+                sql() {
+                  MYSQL_PWD=fixture mariadb --skip-ssl --socket=/var/run/mysqld/mysqld.sock -ufixture fixture -BN -e "$1"
+                }
+                # The real runner scans /proc for "imapsync" followed by whitespace.
+                table=imapsync;
+                test "$(sql "SELECT exit_status FROM $table WHERE success=0 AND is_running=0")" = EXIT_CONNECTION_FAILURE_HOST1
+                sql "UPDATE $table SET host1='192.0.2.25', enc1='SSL', last_run=NULL, custom_params='--maxsize=512'"
+                # Only the remote copier is a stub. Exercise the actual runner's claim and completion.
+                printf '%s\n' '#!/bin/sh' 'test -z "$DBPASS$REDISPASS" || exit 1' \
+                  'case "$*" in *"--ssl1"*SSL_verify_mode=1*"--dry"*"--maxsize=512"*) echo "Exiting with return value 0 (OK)" ;; esac' \
+                  > /usr/local/bin/$table
+                gosu nobody /usr/local/bin/legacy-sync.py
+                gosu nobody /usr/local/bin/legacy-sync.py
+            """, "-v", self.socket_mount, "-v", f"{ROOT}/data/conf/dovecot:/src:ro",
+                "-v", f"{ROOT}/data/conf/dovecot/dovecot.conf:/opt/mailcow-dovecot.conf:ro",
+                "-v", f"{COMPAT}/auth-worker.conf:/etc/dovecot/dovecot.conf:ro",
+                "-v", f"{COMPAT}/dovecot.py:/opt/legacy-dovecot.py:ro",
+                "-v", f"{ROOT}/data/hooks/dovecot/secure-trim-logs.sh:/hooks/secure-trim-logs.sh:ro",
+                "-v", f"{ROOT}/data/Dockerfiles/dovecot/trim_logs.sh:/expected:ro",
+                "-e", "REDIS_SLAVEOF_IP=127.0.0.1", "-e", "REDIS_SLAVEOF_PORT=6379", "-e", "REDISPASS=fixture",
+                "-e", "DBUSER=fixture", "-e", "DBNAME=fixture", "-e", "DBPASS=fixture", "-e", "MASTER=y",
+                "-e", "IPV4_NETWORK=172.22.1", "-e", "LOG_LINES=2", "-e", "MAILCOW_HOSTNAME=mail.test",
+                "-e", "DB_VERSION=20112024_1105", "-e", "SKIP_FTS=y", "-e", "ACL_ANYONE=disallow",
+                network="container:" + redis)
+        self.assertIn("DB schema is 20112024_1105", boot())
+        self.assertEqual(self.sql("SELECT is_running,success,exit_status FROM imapsync"), "0\t1\tOK")
+
     def test_postfix_generated_maps_upgrade_and_rollback(self):
         self.maps(POST, "legacy")
         self.maps(NEW_POST, "incompatible")
@@ -169,18 +227,29 @@ class MailDatabase(unittest.TestCase):
         config = (ROOT / "data/conf/dovecot/dovecot.conf").read_text()
         auth = "\n".join(re.findall(r"^passdb \{\n.*?^\}", config, re.M | re.S))
         self.assertEqual(auth.count("driver = lua"), 2)
-        # Scope the candidate image's connector setting to this socket-only test.
+        mounts = ["-v", f"{COMPAT}/dovecot.py:/opt/legacy-dovecot.py:ro",
+                  "-v", f"{COMPAT}/auth-worker.conf:/usr/local/etc/mailcow-auth-worker.conf:ro",
+                  "-v", f"{ROOT}/data/hooks/dovecot/secure-trim-logs.sh:/hooks/secure-trim-logs.sh:ro"]
+        adapted = image_run(NEW_DOVE, """
+            cd /opt
+            python3 -c 'import runpy; runpy.run_path("legacy-dovecot.py")["prepare"]()'
+            bash -n /usr/local/bin/legacy-entrypoint.sh
+            grep '^user_query = ' /usr/local/bin/legacy-entrypoint.sh
+        """, *mounts).strip()
+        self.assertEqual(adapted, legacy)
         for step, image in enumerate((DOVE, NEW_DOVE, DOVE)):
             with self.subTest(image=image):
                 image_run(image, r"""
                   mkdir -p /etc/dovecot/auth /var/vmail /var/vmail_index /var/volatile
                   chown vmail:vmail /var/vmail /var/vmail_index /var/volatile
                   touch /etc/dovecot/dovecot-master.passwd
+                  touch /opt/mailcow-dovecot.conf
                   printf '%s\n' 'driver = mysql' \
                     'connect = host=/var/run/mysqld/mysqld.sock dbname=fixture user=fixture password=fixture' \
                     "$USER_QUERY" > /etc/dovecot/fixture.sql
                   printf '%s\n' 'protocols = imap' 'listen = 127.0.0.1' 'ssl = no' \
-                    'log_path = /dev/stderr' "import_environment = DBUSER DBPASS DBNAME $EXTRA" \
+                    'log_path = /dev/stderr' 'import_environment = DBUSER DBPASS DBNAME' \
+                    '!include_try /usr/local/etc/mailcow-auth-worker.conf' \
                     'auth_master_user_separator = *' 'mail_home = /var/vmail/%d/%n' "$PASSDB" \
                     'userdb {' '  driver = sql' '  args = /etc/dovecot/fixture.sql' '}' \
                     > /etc/dovecot/dovecot.conf
@@ -204,11 +273,11 @@ with imaplib.IMAP4("127.0.0.1", timeout=10) as box:
 PY
                   dovecot stop
                 """, "-v", self.socket_mount, "-v", self.mail_mount, "-e", f"STEP={step}",
+                     *(mounts if image == NEW_DOVE else []),
                      "-v", f"{ROOT}/data/conf/dovecot/auth/passwd-verify.lua:/etc/dovecot/auth/passwd-verify.lua:ro",
                      "-e", "PASSDB=" + auth,
                      "-e", "USER_QUERY=" + legacy.replace("${MAILDIR_SUB}", ""),
-                     "-e", "DBUSER=fixture", "-e", "DBNAME=fixture", "-e", "DBPASS=fixture",
-                     "-e", "EXTRA=" + ("MARIADB_TLS_DISABLE_PEER_VERIFICATION" if image == NEW_DOVE else ""))
+                     "-e", "DBUSER=fixture", "-e", "DBNAME=fixture", "-e", "DBPASS=fixture")
 
 
 @unittest.skipUnless(ENABLED, "Enable disposable December network fixtures")

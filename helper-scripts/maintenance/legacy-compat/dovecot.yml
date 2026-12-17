@@ -1,0 +1,14 @@
+services:
+  dovecot-mailcow:
+    image: ${DOVECOT_COMPAT_IMAGE:-ghcr.io/mailcow/dovecot:2.3.21.1-6@sha256:e20a63a072150b73737d484f9abd4d2ae0dbc47c3a2dc99b0dc9774dce2dd503}
+    environment:
+      DB_VERSION: "20112024_1105"
+      IPV6_NETWORK: ${IPV6_NETWORK:-fd4d:6169:6c63:6f77::/64}
+    entrypoint: ["/usr/bin/python3", "/opt/legacy-dovecot.py"]
+    command: ["/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"]
+    volumes:
+      - ./helper-scripts/maintenance/legacy-compat/dovecot.py:/opt/legacy-dovecot.py:ro,z
+      - ./data/conf/dovecot/dovecot.conf:/opt/mailcow-dovecot.conf:ro,z
+      - ./helper-scripts/maintenance/legacy-compat/auth-worker.conf:/etc/dovecot/dovecot.conf:ro,z
+    labels:
+      ofelia.job-exec.dovecot_imapsync_runner.command: "/bin/bash -c \"if [[ $$MASTER == y ]]; then exec /usr/local/bin/gosu nobody /usr/local/bin/legacy-sync.py; fi\""
