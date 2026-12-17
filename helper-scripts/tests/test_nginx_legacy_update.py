@@ -61,13 +61,15 @@ class NginxComposeTests(unittest.TestCase):
 
     def test_1309_changes_only_nginx_and_rolls_back_to_1307(self):
         before = compose(run("git", "show", "54f197bfc:docker-compose.yml"))
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "c0a3af83c:docker-compose.yml")
         service = before["services"]["nginx-mailcow"]
         self.assertEqual(service["image"], IMAGE)
         self.assertEqual(compose(source, nginx_image=IMAGE), before)
         service["image"] = SECURITY_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, nginx_image=""), before)
+        current = compose((ROOT / "docker-compose.yml").read_text())
+        self.assertEqual(current["services"]["nginx-mailcow"], service)
 
     def test_renderer_templates_and_entrypoint_remain_unchanged(self):
         for path in (
