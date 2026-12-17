@@ -117,7 +117,7 @@ services:
             - rspamd
 
     php-fpm-mailcow:
-      image: ${PHPFPM_IMAGE:-ghcr.io/mailcow/phpfpm:8.2.36-1@sha256:a922ba78c485f658f8181a552ec009ea35d9a5f448cc13b881835ffb19e7ff9c}
+      image: ${PHPFPM_IMAGE:-ghcr.io/mailcow/phpfpm:8.5.14-1@sha256:16475490e9539ae9edeb7edbb3cc6d677c33c3e980a8d79ba170c935fa7c6e8c}
       command: "php-fpm -d date.timezone=${TZ} -d expose_php=0"
       depends_on:
         - redis-mailcow

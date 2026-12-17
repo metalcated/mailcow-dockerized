@@ -32,7 +32,7 @@ PHP85_IMAGE = (
     "sha256:16475490e9539ae9edeb7edbb3cc6d677c33c3e980a8d79ba170c935fa7c6e8c"
 )
 # Shared by offline PHP callers (including Redis, FIDO2, sender ACL and quarantine).
-IMAGE = PHP85_IMAGE if os.getenv("MAILCOW_TEST_PHP85") == "1" else LEGACY_IMAGE
+IMAGE = LEGACY_IMAGE if os.getenv("MAILCOW_TEST_PHP85") == "0" else PHP85_IMAGE
 ENTRYPOINT = "data/Dockerfiles/phpfpm/docker-entrypoint.sh"
 INI_DIR = ROOT / "data/conf/phpfpm/php-conf.d"
 
@@ -162,12 +162,13 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, image=""), before)
 
-    def test_php85_is_opt_in_and_reversible(self):
+    def test_php85_default_rollback_and_retry(self):
         source = (ROOT / "docker-compose.yml").read_text()
         before = compose(run("git", "show", "6f16baccd:docker-compose.yml"))
-        self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, image=LEGACY_IMAGE), before)
         before["services"]["php-fpm-mailcow"]["image"] = PHP85_IMAGE
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, image=""), before)
         self.assertEqual(compose(source, image=PHP85_IMAGE), before)
 
     def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
