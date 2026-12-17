@@ -1,5 +1,6 @@
 """Exercise the legacy website on both sides of a PHP upgrade, without host ports."""
 
+import json
 import os
 from pathlib import Path
 import time
@@ -84,11 +85,38 @@ class PhpWebHandoff(unittest.TestCase):
             self.assertEqual(self.request("sogo-session.php"), "00")
         self.assertTrue('id="admin-content"' in self.request("admin.php"), "Disconnect ended Mailcow login")
 
+    def footer(self):
+        def lookup(domain, sender="sender"):
+            address = f"{sender}@{domain}"
+            body = self.request("footer.php", "-H", "Domain: " + domain,
+                                "-H", "Username: " + address, "-H", "From: " + address)
+            return json.loads(body)
+
+        empty = {"html": "", "plain": "", "vars": [], "skip_replies": 0}
+        self.assertEqual(lookup("missing.test"), empty)
+        self.sql("""
+            REPLACE INTO alias_domain (alias_domain, target_domain)
+              VALUES ('skip.test','main.test'), ('include.test','main.test');
+            REPLACE INTO domain_wide_footer
+              (domain, plain, html, mbox_exclude, alias_domain_exclude, skip_replies)
+              VALUES ('main.test','Hello','<b>Hello</b>','["skip@main.test"]','["skip.test"]',1),
+                     ('bad.test','Hidden','Hidden','null','{}',0);
+        """)
+        for domain in ("main.test", "include.test"):
+            footer = lookup(domain)
+            self.assertEqual(footer["plain"], "Hello")
+            self.assertEqual(footer["html"], "<b>Hello</b>")
+            self.assertEqual(int(footer["skip_replies"]), 1)
+        self.assertEqual(lookup("main.test", "skip"), empty)
+        self.assertEqual(lookup("skip.test"), empty)
+        self.assertEqual(lookup("bad.test"), empty)
+
     def test_upgrade_rollback_and_retry(self):
         # Leave the same MariaDB and Redis running throughout, as in production.
         for index, image in enumerate((LEGACY_IMAGE, PHP85_IMAGE, LEGACY_IMAGE, PHP85_IMAGE)):
             php = self.start("php", "--volumes-from", self.db + ":ro",
                              "-v", f"{ROOT}/data/web:/web:ro",
+                             "-v", f"{ROOT}/data/conf/rspamd/dynmaps:/dynmaps:ro",
                              "-v", f"{Path(__file__).with_suffix('.php')}:/fixture/otp-redirect.php:ro",
                              "--tmpfs", "/web/templates/cache:uid=82,gid=82",
                              "-v", f"{INI_DIR.parent}/php-fpm.d/pools.conf:/usr/local/etc/php-fpm.d/z-pools.conf:ro",
@@ -117,6 +145,7 @@ class PhpWebHandoff(unittest.TestCase):
                 self.assertEqual(self.request("internal-auth", "-o", "/dev/null", "-w", "%{http_code}",
                                               "-H", "X-Original-URI: /SOGo/so/user@example.test/Mail/view",
                                               jar=jar), "200")
+            self.footer()
             self.disconnect()
             response = self.request("admin.php", "-w", "%{http_code}")
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
