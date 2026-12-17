@@ -152,8 +152,7 @@ echo json_encode($out);
             with self.subTest(role=role, address=address, api=api, access=access, uri=uri):
                 code = r'''
 $ADMIN_IP_ALLOWLIST=['203.0.113.24']; $SESSION_LIFETIME=3600;
-session_set_save_handler(function(){return true;},function(){return true;},function(){return '';},function(){return true;},function(){return true;},function(){return 0;});
-session_start();
+if (!session_start()) throw new RuntimeException('Fixture session failed');
 $_SESSION=['mailcow_cc_role'=>__ROLE__,'SESS_REMOTE_UA'=>'fixture','CSRF'=>['TOKEN'=>'fictional']];
 $_SERVER['REMOTE_ADDR']=__ADDRESS__; $_SERVER['REQUEST_URI']=__URI__;
 $fixture_api_access=__ACCESS__; if (__API__) $_SERVER['HTTP_X_API_KEY']='fictional';
@@ -183,8 +182,7 @@ eval('?>'.base64_decode('SESSIONS'));
 class FixtureWebAuthn {function processGet(...$args) {return true;}}
 $WebAuthn=new FixtureWebAuthn; $fixture_role=__ROLE__; $_SERVER['REMOTE_ADDR']=__ADDRESS__;
 $FIDO2_UV_FLAG_LOGIN='preferred'; $FIDO2_USER_PRESENT_FLAG=true;
-session_set_save_handler(function(){return true;},function(){return true;},function(){return '';},function(){return true;},function(){return true;},function(){return 0;});
-session_start();
+if (!session_start()) throw new RuntimeException('Fixture session failed');
 $before=session_id();
 $_SESSION=['challenge'=>'fictional'];
 register_shutdown_function(function() use ($before) {

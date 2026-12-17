@@ -23,10 +23,16 @@ OCTOBER_IMAGE = (
     "ghcr.io/mailcow/phpfpm:8.2.35-1@"
     "sha256:f8fe320173eb99afeb3cfb65ecb3b45c92d7a56c9890a516efbcb13e5ca647fa"
 )
-IMAGE = (
+LEGACY_IMAGE = (
     "ghcr.io/mailcow/phpfpm:8.2.36-1@"
     "sha256:a922ba78c485f658f8181a552ec009ea35d9a5f448cc13b881835ffb19e7ff9c"
 )
+PHP85_IMAGE = (
+    "ghcr.io/mailcow/phpfpm:8.5.14-1@"
+    "sha256:16475490e9539ae9edeb7edbb3cc6d677c33c3e980a8d79ba170c935fa7c6e8c"
+)
+# Shared by offline PHP callers (including Redis, FIDO2, sender ACL and quarantine).
+IMAGE = PHP85_IMAGE if os.getenv("MAILCOW_TEST_PHP85") == "1" else LEGACY_IMAGE
 ENTRYPOINT = "data/Dockerfiles/phpfpm/docker-entrypoint.sh"
 INI_DIR = ROOT / "data/conf/phpfpm/php-conf.d"
 
@@ -152,9 +158,17 @@ class ComposeRegressionTests(unittest.TestCase):
         source = run("git", "show", "da904718:docker-compose.yml")
         self.assertEqual(before["services"]["php-fpm-mailcow"]["image"], OCTOBER_IMAGE)
         self.assertEqual(compose(source, image=OCTOBER_IMAGE), before)
-        before["services"]["php-fpm-mailcow"]["image"] = IMAGE
+        before["services"]["php-fpm-mailcow"]["image"] = LEGACY_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, image=""), before)
+
+    def test_php85_is_opt_in_and_reversible(self):
+        source = (ROOT / "docker-compose.yml").read_text()
+        before = compose(run("git", "show", "6f16baccd:docker-compose.yml"))
+        self.assertEqual(compose(source), before)
+        self.assertEqual(compose(source, image=LEGACY_IMAGE), before)
+        before["services"]["php-fpm-mailcow"]["image"] = PHP85_IMAGE
+        self.assertEqual(compose(source, image=PHP85_IMAGE), before)
 
     def test_legacy_startup_schema_and_auth_files_are_unchanged(self):
         check_legacy_schema(self, BASELINE)
@@ -173,10 +187,11 @@ class ComposeRegressionTests(unittest.TestCase):
         self.assertNotIn("permanent", script)
         self.assertTrue(os.access(ROOT / ENTRYPOINT, os.X_OK))
 
-    def test_only_upload_progress_setting_is_added(self):
+    def test_upload_progress_and_web_error_settings(self):
         path = "data/conf/phpfpm/php-conf.d/other.ini"
         self.assertEqual((ROOT / path).read_text(),
-                         baseline(path) + "session.upload_progress.enabled = Off\n")
+                         baseline(path) + "session.upload_progress.enabled = Off\n"
+                         "display_errors = Off\nlog_errors = On\n")
 
     def test_runbook_shell_commands_parse(self):
         runbook = (ROOT / "helper-scripts/maintenance/2026-10-php.md").read_text()
@@ -229,16 +244,24 @@ class PhpRuntimeTests(unittest.TestCase):
             echo json_encode([
                 'version' => PHP_VERSION,
                 'upload_progress' => ini_get('session.upload_progress.enabled'),
+                'display_errors' => ini_get('display_errors'),
+                'log_errors' => ini_get('log_errors'),
                 'modules' => get_loaded_extensions(),
                 'drivers' => PDO::getAvailableDrivers()
             ]);
         """))
-        self.assertEqual(values["version"], "8.2.36")
+        self.assertEqual(values["version"], "8.5.14" if IMAGE == PHP85_IMAGE else "8.2.36")
         self.assertIn(values["upload_progress"], ("", "0"))
+        self.assertIn(values["display_errors"], ("", "0"))
+        self.assertEqual(values["log_errors"], "1")
         self.assertIn("mysql", values["drivers"])
         required = {"apcu", "imagick", "mailparse", "memcached", "redis", "intl",
-                    "gd", "gettext", "ldap", "openssl", "mbstring", "imap", "zip",
+                    "gd", "gettext", "ldap", "openssl", "mbstring", "zip",
                     "soap", "sockets", "bcmath", "gmp", "session"}
+        if IMAGE == LEGACY_IMAGE:
+            required.add("imap")
+        else:
+            self.assertNotIn("imap", values["modules"])
         self.assertFalse(required - set(values["modules"]))
 
     def test_fpm_and_legacy_entrypoint_syntax(self):
@@ -278,6 +301,24 @@ class PhpRuntimeTests(unittest.TestCase):
         self.assertNotIn("Parse error", result)
         self.assertGreater(result.count("No syntax errors"), 50)
 
+    def test_sieve_flags_and_forwarding_networks(self):
+        src = (ROOT / "data/conf/rspamd/dynmaps/forwardinghosts.php").read_text()
+        function = src[src.index("function in_net("):src.index("if (isset($_GET['host']))")]
+        self.container("php", "-r", function + r"""
+            set_error_handler(function ($n, $msg) { throw new ErrorException($msg); });
+            if (!in_net("192.0.2.254", "192.0.2.128/25") ||
+                in_net("192.0.2.127", "192.0.2.128/25") ||
+                !in_net("2001:db8::1", "2001:db8::/64") ||
+                in_net("2001:db8::1", "2001:db8::2") ||
+                in_net("192.0.2.1", "2001:db8::/64")) exit(1);
+            require "/web/inc/lib/sieve/SieveKeywordRegistry.php";
+            $registry = Sieve\SieveKeywordRegistry::get();
+            $registry->activate("imap4flags");
+            if (!$registry->isTest("hasflag") || $registry->isTest("") ||
+                !$registry->isCommand("setflag") || $registry->argument("flags") === null ||
+                count($registry->arguments("fileinto")) !== 1) exit(2);
+        """)
+
     def test_password_and_template_paths(self):
         self.container("php", "-r", r"""
             require '/web/inc/lib/vendor/autoload.php';
@@ -290,7 +331,7 @@ class PhpRuntimeTests(unittest.TestCase):
             $loader = new Twig\Loader\ArrayLoader(['test' => '{{ value }}']);
             $twig = new Twig\Environment($loader, ['autoescape' => 'html']);
             if ($twig->render('test', ['value' => '<unsafe>']) !== '&lt;unsafe&gt;') { exit(2); }
-            if (!class_exists('Redis') || !function_exists('imap_open') ||
+            if (!class_exists('Redis') || (PHP_VERSION_ID < 80500 && !function_exists('imap_open')) ||
                 !valid_network('192.0.2.0/24') || valid_network('not-a-network')) { exit(3); }
         """)
 

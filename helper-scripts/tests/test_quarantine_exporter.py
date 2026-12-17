@@ -29,10 +29,11 @@ $headers = [
   'X-Rspamd-User: fixture', 'X-Rspamd-Action: reject', 'X-Rspamd-Symbols: TEST',
   'Content-Type: message/rfc822'
 ];
-$context = stream_context_create(['http' => ['method'=>'POST', 'header'=>$headers,
-  'content'=>"Subject: fixture\r\n\r\nTest body", 'ignore_errors'=>true, 'timeout'=>5]]);
-file_get_contents('http://127.0.0.1:9081/pipe.php', false, $context);
-echo explode(' ', $http_response_header[0])[1];
+$client = curl_init('http://127.0.0.1:9081/pipe.php');
+curl_setopt_array($client, [CURLOPT_HTTPHEADER => $headers, CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_POSTFIELDS => "Subject: fixture\r\n\r\nTest body", CURLOPT_TIMEOUT => 5]);
+if (curl_exec($client) === false) throw new RuntimeException(curl_error($client));
+echo curl_getinfo($client, CURLINFO_HTTP_CODE);
 """
 
 
