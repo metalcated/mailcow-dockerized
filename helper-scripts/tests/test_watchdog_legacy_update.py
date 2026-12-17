@@ -14,9 +14,19 @@ IMAGE = "ghcr.io/mailcow/watchdog:2.13@sha256:0eccc183c4aec13faed8fb335128443b93
 ROLLBACK = "ghcr.io/mailcow/watchdog@sha256:58220cf0870e4c17cb035832809f8f0fca56ddb2fb74e5a12c7961eefef837b5"
 ADAPTER = "data/Dockerfiles/watchdog/legacy-entrypoint.sh"
 SERVICE = "watchdog-mailcow"
+BUNDLE_IMAGE = "ghcr.io/mailcow/watchdog:2.14@sha256:248f538ce900d3472cecb45e14a4ca2b21bfcd962236d2f4eb24ac884ec4800e"
 
 
 class WatchdogScopeTests(unittest.TestCase):
+    def test_bundle_2_image_only_and_adapter_rollback(self):
+        source = (ROOT / "docker-compose.yml").read_text()
+        service = compose(run("git", "show", "529e9a298:docker-compose.yml"))["services"][SERVICE]
+        self.assertEqual(service["image"], IMAGE)
+        self.assertEqual(compose(source, watchdog_image=IMAGE)["services"][SERVICE], service)
+        service["image"] = BUNDLE_IMAGE
+        self.assertEqual(compose(source)["services"][SERVICE], service)
+        self.assertEqual(compose(source, watchdog_image="")["services"][SERVICE], service)
+
     def test_watchdog_only_and_rollback(self):
         source = run("git", "show", STAGE + ":docker-compose.yml")
         before = compose(run("git", "show", BASELINE + ":docker-compose.yml"))
@@ -57,6 +67,9 @@ class WatchdogScopeTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("MAILCOW_TEST_WATCHDOG_RUNTIME") == "1", "Requires both images locally")
 class WatchdogRuntimeTests(unittest.TestCase):
+    image = IMAGE
+    digest = "a1e661e550305e98d90a30121a169c17f000321eca23987bf954a58dc672ebb3"
+
     @classmethod
     def setUpClass(cls):
         cls.base = ["docker", "run", "--rm", "--pull=never", "--network=none", "--tmpfs", "/tmp",
@@ -64,12 +77,11 @@ class WatchdogRuntimeTests(unittest.TestCase):
         if os.getenv("MAILCOW_TEST_PLATFORM"):
             cls.base += ["--platform", os.environ["MAILCOW_TEST_PLATFORM"]]
         cls.old = run(*cls.base, "--entrypoint", "cat", ROLLBACK, "/watchdog.sh")
-        cls.original = run(*cls.base, "--entrypoint", "cat", IMAGE, "/watchdog.sh")
-        cls.rendered = run(*cls.base, IMAGE, "/bin/bash", "/adapter.sh", "--print")
+        cls.original = run(*cls.base, "--entrypoint", "cat", cls.image, "/watchdog.sh")
+        cls.rendered = run(*cls.base, cls.image, "/bin/bash", "/adapter.sh", "--print")
 
     def test_only_worker_and_notification_route_changed_and_wrong_image_rejected(self):
-        self.assertEqual(hashlib.sha256(self.original.encode()).hexdigest(),
-                         "a1e661e550305e98d90a30121a169c17f000321eca23987bf954a58dc672ebb3")
+        self.assertEqual(hashlib.sha256(self.original.encode()).hexdigest(), self.digest)
         block = re.search(r'\(\nwhile true; do\n  if ! postfix-tlspol_checks; then.*?BACKGROUND_TASKS\+=\(\$\{PID\}\)',
                           self.original, re.S).group()
         self.assertEqual(self.original.count(block), 1)
@@ -78,7 +90,7 @@ class WatchdogRuntimeTests(unittest.TestCase):
         end = '        "${SMTP_VERBOSE}"'
         self.assertTrue(self.rendered.startswith(expected[:expected.index(start)]))
         self.assertTrue(self.rendered.endswith(expected[expected.index(end):]))
-        self.assertIn("verified", run(*self.base, IMAGE, "/bin/bash", "/adapter.sh", "--check"))
+        self.assertIn("verified", run(*self.base, self.image, "/bin/bash", "/adapter.sh", "--check"))
         run(*self.base, ROLLBACK, "/bin/bash", "-n", "/watchdog.sh")
         run(*self.base, ROLLBACK, "/bin/bash", "-c", "! bash /adapter.sh --check")
         self.assertIn("/usr/lib/mailcow/check_dns.sh", self.rendered)
@@ -119,7 +131,7 @@ notify_error watchdog-mailcow "Startup fixture"
                "REDISPASS": "fixture", "WATCHDOG_NOTIFY_WEBHOOK": "https://example.invalid",
                "WATCHDOG_NOTIFY_WEBHOOK_BODY": "{}", "FAIL": "y" if fail else "n"}
         args = [arg for key, value in env.items() for arg in ("-e", key + "=" + value)]
-        return run(*self.base, "-i", *args, IMAGE, "/bin/bash", "-s",
+        return run(*self.base, "-i", *args, self.image, "/bin/bash", "-s",
                    input="function notify_error()" + function + fixture)
 
     def test_mixed_recipients_do_not_share_routes_or_require_public_mx_for_local_mail(self):
@@ -170,13 +182,25 @@ notify_error watchdog-mailcow "Startup fixture"
                 if optional:
                     script += "WATCHDOG_EXTERNAL_CHECKS=y\nWATCHDOG_MYSQL_REPLICATION_CHECKS=y\n"
                 script += loops + '\nwait "${BACKGROUND_TASKS[@]}"\n'
-                out = run(*self.base, "-i", IMAGE, "/bin/bash", "-s", input=script)
+                out = run(*self.base, "-i", self.image, "/bin/bash", "-s", input=script)
                 self.assertCountEqual(re.findall(r"Spawned (\S+) with PID", out), expected)
                 self.assertCountEqual(re.findall(r"OK:(\S+)", out), expected)
                 self.assertEqual(out.count("ALERT:"), len(expected) if fail == "y" else 0)
                 self.assertNotIn("postfix-tlspol", out)
                 self.assertEqual(out.splitlines().count("olefy-mailcow"), int(fail == "y"))
                 self.assertEqual(out.splitlines().count("postfix-mailcow"), int(fail == "y"))
+
+
+class BundleWatchdogRuntimeTests(WatchdogRuntimeTests):
+    image = BUNDLE_IMAGE
+    digest = "76cafcc5ca40ce11a14f2a77715294290510a00d399c775ea413892d94609610"
+
+    def test_preserve_separate_email_and_webhook_bodies(self):
+        start = '      MAIL_BODY="${BODY}"'
+        end = '      timeout 10s ./smtp-cli'
+        self.assertIn(self.original[self.original.index(start):self.original.index(end)], self.rendered)
+        self.assertIn('--body-plain="${MAIL_BODY}"', self.rendered)
+        self.assertIn('WEBHOOK_TEXT="${BODY}"', self.rendered)
 
 
 if __name__ == "__main__":
