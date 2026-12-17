@@ -19,6 +19,11 @@ Updates are handled as a staged monthly process:
 3. Update container images individually and verify each change before continuing.
 4. Test the Mailcow UI, SOGo, inbound and outbound mail flow, authentication, and existing New Outlook connections.
 5. Merge the fully tested feature branch back into `legacy` with a merge commit.
+6. Verify the merge tree against the tested checkout before switching production.
+   Keep the release branches for at least a week and confirm a post-update
+   backup before retiring them. Start the next cycle from `legacy`, not an old
+   deployment branch. Retire only fully merged, inactive branches; do not
+   squash or rewrite published history.
 
 Postfix, database schema, proxy, routing, and autodiscover changes are treated as high risk. They are tested last, with a current server snapshot and a documented rollback path, because a container rollback does not necessarily reverse a database migration.
 
@@ -27,25 +32,59 @@ This process does not imply that `legacy` automatically contains every upstream 
 [Administrator IP access](helper-scripts/admin-ip-access.md) limits management
 accounts to trusted networks while keeping mailbox self-service and SOGo public.
 
-### December 2026 checkpoint
+### December 17, 2026 release
 
-The [December maintenance record](helper-scripts/maintenance/2026-12-legacy.md)
-summarizes the cumulative October and December backports, tested image versions,
-production checks and rollback procedure. The tested deployment keeps the legacy
-database schema, Postfix and Dovecot. The operator confirmed existing Outlook
-connections after the PHP and socket updates. New account setup remains a
-separate compatibility check.
+Production switched to `legacy` at [42a5dd46b](https://github.com/metalcated/mailcow-dockerized/commit/42a5dd46ba107973cf094d0cb28a3249bdcfe3d1).
+The merge matched the tested tree exactly. The branch switch did not restart
+any services. **Production uses three Compose overlays in addition to the
+base and site configuration.** A checkout of `legacy` alone does not select
+the deployed mail and firewall images.
 
-The [PHP 8.5 follow-up](helper-scripts/maintenance/2026-12-php85.md) pins
-PHP-FPM 8.5.14-1 with the legacy startup script and documents the tested
-8.2.36 rollback path.
-The [MariaDB socket backport](helper-scripts/maintenance/2026-12-mariadb-socket.md)
-keeps the socket directory writable only for MariaDB while allowing normal
-SQL queries and updates from all six clients.
+| Area | Accepted changes |
+| --- | --- |
+| Web and authentication | Administrator IP policy, mailbox app-password permissions and Apple profiles, per-account second-factor limits, FIDO2 account checks, retirement of the U2F login option, and mailbox/alias input and output handling. |
+| Mail policy and privacy | Domain-scoped DKIM access and import redaction, external sender checks across hosted domains and aliases, writable API access for transport tests, exact quarantine domain matching, and credential handling in backup and Dovecot log-trim jobs. |
+| SOGo | Dark compose, login and status contrast, message context actions, DAV/ActiveSync path checks, client address attribution, alias and disabled-account refresh, and folder cleanup before Disconnect. Disconnect signs out of SOGo without ending the Mailcow session. |
+| Filtering and monitoring | Literal footer placeholders and empty-footer handling, quarantine storage when the Redis exclusion list is missing, internal Postfix delivery for hosted-domain Watchdog alerts, and no monitor for the absent TLS policy companion. |
+| DNS and database | Unbound uses IPv4 upstream while retaining IPv6 clients and AAAA responses. Six clients mount the MariaDB socket directory read-only; application SQL writes still work. Schema version `20112024_1105` is retained with two additive alias columns. |
 
-The [December final phase](helper-scripts/maintenance/2026-12-final.md)
-groups the footer and SOGo Disconnect fixes, production Git verification,
-and the compatibility checks required before replacing the remaining images.
+**Tested image tags** (see [base Compose](docker-compose.yml) and the overlays
+below for the digest pins):
+
+| Services | Versions |
+| --- | --- |
+| Nginx / PHP-FPM / SOGo | `1.30.9-1` / `8.5.14-1` / `5.12.14-1` |
+| Rspamd / ClamAV / Olefy | `4.3.2-1` / `1.4.7-1` / `1.16` |
+| Unbound / Redis | `1.26.3-1` / `7.4.12-alpine` |
+| Docker API / Watchdog | `2.17` / `2.14` |
+
+The operator confirmed Outlook, SOGo, admin, Rspamd, quarantine and mail in
+both directions with attachments. All 18 containers were running and all 17
+Watchdog checks were at 100% after the switch. Existing Outlook operation
+does not certify a fresh New Outlook profile. Quarantine viewing does not
+certify release. ACME remains disabled at `1.92`; no new TLS policy service
+was enabled.
+
+### Compatibility overlays
+
+| Overlay (in load order) | Base tag | Deployed tag | What must travel with the image |
+| --- | --- | --- | --- |
+| [Netfilter](helper-scripts/maintenance/legacy-compat/netfilter.yml) | `1.64` | `1.67` | Legacy login detection and firewall isolation adapters. Preserve Redis rules and bans. |
+| [Dovecot](helper-scripts/maintenance/legacy-compat/dovecot.yml) | `2.3.21.1-2` | `2.3.21.1-6` | Hash-checked entrypoint, local SQL authentication, socket-only worker settings, and the Ofelia Python sync job. |
+| [Postfix](helper-scripts/maintenance/legacy-compat/postfix.yml) | `1.80` | `3.10.13-2` | Guarded startup, PHP cleanup event, `spamalias.permanent` and `alias.sender_allowed`. Update last. |
+
+**Before any pull, recreate or rollback**, follow the
+[overlay runbook](helper-scripts/maintenance/2026-12-final.md#production-compose-configuration).
+It records the exact `COMPOSE_FILE` order, read-only preflight, per-image
+checks and downgrade limits. Do not run with only `-f docker-compose.yml`,
+swap image tags alone or rerun the migration as a routine update.
+
+Release history: [initial integration](helper-scripts/maintenance/2026-12-legacy.md)
+(`6f16baccd`), [PHP 8.5](helper-scripts/maintenance/2026-12-php85.md) and
+[MariaDB socket mounts](helper-scripts/maintenance/2026-12-mariadb-socket.md)
+(`1588f44f9`), then [final rollout and recovery](helper-scripts/maintenance/2026-12-final.md)
+(`42a5dd46b`). Refresh the [build stamp](helper-scripts/maintenance/2026-12-final.md#refresh-the-legacy-build-stamp)
+from the deployed commit after each switch or rollback.
 
 Keep backups private (`umask 077`), but run Git working-tree updates in a
 subshell with `umask 022`. Check changed web files as the PHP worker before
