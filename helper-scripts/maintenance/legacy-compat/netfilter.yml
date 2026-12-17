@@ -1,0 +1,6 @@
+services:
+  netfilter-mailcow:
+    image: ${NETFILTER_COMPAT_IMAGE:-ghcr.io/mailcow/netfilter:1.67@sha256:0a43e9918bff57da13788abe1d69693f77e5e46dfaff2667d97300a1d2aa9d22}
+    volumes:
+      - ./helper-scripts/maintenance/legacy-compat/IPTables.py:/app/modules/IPTables.py:ro,z
+      - ./helper-scripts/maintenance/legacy-compat/Regexes.py:/app/modules/Regexes.py:ro,z

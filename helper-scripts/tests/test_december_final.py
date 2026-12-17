@@ -24,6 +24,7 @@ NEW_NET = "ghcr.io/mailcow/netfilter:1.67@sha256:0a43e9918bff57da13788abe1d69693
 
 ENABLED = os.getenv("MAILCOW_TEST_DECEMBER_RUNTIME") == "1"
 FIXTURES = ROOT / "helper-scripts/tests"
+COMPAT = ROOT / "helper-scripts/maintenance/legacy-compat"
 SQL = """
 UPDATE domain SET active=1, backupmx=0;
 ALTER TABLE alias_domain ADD active int DEFAULT 1;
@@ -229,9 +230,14 @@ class ServiceChecks(unittest.TestCase):
     def test_nftables_rollback_and_rule_migration(self):
         # Netlink requires a native image, never host networking or privileged mode.
         arch = run("docker", "version", "--format", "{{.Server.Arch}}").strip()
-        for image, step in [(NET, "before"), (NEW_NET, "candidate"), (NET, "rollback")]:
+        for image, step in [(NET, "before"), (NEW_NET, "candidate"), (NEW_NET, "compat"),
+                            (NEW_NET, "iptables"), (NET, "rollback")]:
+            mounts = []
+            if step in ("compat", "iptables"):
+                for module in ("Regexes", "IPTables"):
+                    mounts.extend(["-v", f"{COMPAT}/{module}.py:/app/modules/{module}.py:ro"])
             output = image_run(image, 'python /app/december_netfilter_fixture.py "$STEP"',
-                               "-e", "STEP=" + step, "--cap-add=NET_ADMIN",
+                               "-e", "STEP=" + step, "--cap-add=NET_ADMIN", *mounts,
                                "-v", f"{FIXTURES}/december_netfilter_fixture.py:/app/december_netfilter_fixture.py:ro",
                                network=self.network, platform="linux/" + arch)
             self.assertIn(step + " verified", output)
