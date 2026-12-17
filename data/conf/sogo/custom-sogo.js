@@ -8,6 +8,65 @@ if (window.CKEDITOR && typeof window.CKEDITOR.addCss === 'function') {
 // Enable scayt by default
 //CKEDITOR.config.scayt_autoStartup = true;
 
+// The Mailcow toolbar replaces SOGo's logoff link with mc_logout() and href="#".
+(function() {
+  'use strict';
+
+  let pending = false;
+  function notice(message) {
+    const dialog = window.angular?.element(document.body).injector()?.get('Dialog');
+    if (dialog) {
+      dialog.alert('Disconnect', message);
+      return;
+    }
+    const modal = document.createElement('dialog');
+    const close = document.createElement('button');
+    modal.textContent = message + ' ';
+    close.textContent = 'OK';
+    close.onclick = () => modal.close();
+    modal.appendChild(close);
+    modal.onclose = () => modal.remove();
+    document.body.appendChild(modal);
+    modal.showModal();
+  }
+
+  window.mc_logout = async function() {
+    if (pending) return;
+    if (document.querySelector('form[name="preferencesForm"].ng-dirty')) {
+      notice('Save or discard your preference changes before disconnecting.');
+      return;
+    }
+    pending = true;
+    try {
+      // Proxy logins may have an empty UserLogoffPath. Use the same user folder
+      // as the native logoff action, never the Mailcow-wide POST / logout.
+      const path = window.UserLogoffPath || window.UserFolderURL + 'logoff';
+      const url = new URL(path, window.location.href);
+      if (url.origin !== window.location.origin || !/^\/SOGo\/so\/[^/]+\/logoff$/.test(url.pathname)) {
+        throw new Error('Invalid SOGo logoff path');
+      }
+      const response = await fetch('/sogo-auth.php?disconnect=1', {
+        method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+        headers: { 'X-SOGo-Disconnect': '1' }, signal: AbortSignal.timeout(15000)
+      });
+      if (response.status !== 204) throw new Error('Disconnect failed');
+      window.location.replace(url.pathname);
+    } catch {
+      pending = false;
+      notice('Could not disconnect from SOGo. Please try again.');
+    }
+  };
+
+  // Angular Material can replace the element, and CSP can block inline onclick.
+  document.addEventListener('click', event => {
+    const button = event.target.closest('.sg-toolbar-group-last .md-icon-button');
+    if (!button || button.querySelector('md-icon')?.textContent.trim() !== 'settings_power') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.mc_logout();
+  }, true);
+})();
+
 // Default rendered message bodies to dark without persisting a mailbox preference.
 (function() {
   'use strict';

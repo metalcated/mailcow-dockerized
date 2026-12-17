@@ -35,6 +35,13 @@ production checks and rollback procedure. The tested deployment keeps the legacy
 database schema, Postfix and Dovecot. New Outlook was not retested in this cycle;
 new account setup remains a separate compatibility issue.
 
+The [PHP 8.5 follow-up](helper-scripts/maintenance/2026-12-php85.md) pins
+PHP-FPM 8.5.14-1 with the legacy startup script and documents the tested
+8.2.36 rollback path.
+The [MariaDB socket backport](helper-scripts/maintenance/2026-12-mariadb-socket.md)
+keeps the socket directory writable only for MariaDB while allowing normal
+SQL queries and updates from all six clients.
+
 Keep backups private (`umask 077`), but run Git working-tree updates in a
 subshell with `umask 022`. Check changed web files as the PHP worker before
 restarting services. A successful root-only syntax check can miss unreadable

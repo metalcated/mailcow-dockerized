@@ -1,0 +1,127 @@
+"""Exercise the legacy website on both sides of a PHP upgrade, without host ports."""
+
+import os
+from pathlib import Path
+import time
+import unittest
+import uuid
+
+from test_nginx_legacy_update import SECURITY_IMAGE as NGINX
+from test_phpfpm_legacy_update import INI_DIR, LEGACY_IMAGE, PHP85_IMAGE, ROOT, run
+from test_redis_legacy_update import IMAGE as REDIS
+
+
+@unittest.skipUnless(os.getenv("MAILCOW_TEST_PHP_HANDOFF") == "1", "Isolated PHP web handoff")
+class PhpWebHandoff(unittest.TestCase):
+    def setUp(self):
+        self.network = "php-handoff-" + uuid.uuid4().hex
+        run("docker", "network", "create", "--internal", self.network)
+        self.addCleanup(run, "docker", "network", "rm", self.network)
+        self.db = self.network + "-db"
+        run("docker", "run", "--rm", "-d", "--pull=never", "--name", self.db,
+            "--network=none", "--tmpfs", "/var/lib/mysql", "-v", "/run/mysqld",
+            "-e", "MARIADB_ROOT_PASSWORD=local-only", "-e", "MARIADB_DATABASE=fixture",
+            "-e", "MARIADB_USER=fixture", "-e", "MARIADB_PASSWORD=fixture",
+            "mariadb:10.11", "--skip-networking")
+        self.addCleanup(run, "docker", "stop", self.db)
+        self.start("redis", "--network-alias", "redis-mailcow", "--tmpfs", "/data",
+                   REDIS, "redis-server", "--requirepass", "fixture")
+        # The web bootstrap needs a TCP listener. No actual Docker API or socket.
+        config = Path(__file__).with_suffix(".conf")
+        self.web = self.start("web", "--network-alias", "dockerapi", "--network-alias", "nginx", "--entrypoint", "nginx",
+                              "-v", f"{config}:/etc/nginx/nginx.conf:ro", NGINX, "-g", "daemon off;")
+        for _ in range(45):
+            try:
+                self.sql("SELECT 1")
+                return
+            except AssertionError:
+                time.sleep(1)
+        self.fail("Isolated database did not start")
+
+    def start(self, name, *args):
+        container = run("docker", "run", "--rm", "--pull=never", "-d", "--network", self.network,
+                        "--network-alias", name, *args).strip()
+        self.addCleanup(self.stop, container)
+        return container
+
+    @staticmethod
+    def stop(container):
+        if run("docker", "ps", "-q", "--filter", "id=" + container).strip():
+            run("docker", "stop", container)
+
+    def sql(self, statement):
+        return run("docker", "exec", "-i", self.db, "mariadb", "-ufixture", "-pfixture",
+                   "-BN", "fixture", input=statement).strip()
+
+    def request(self, path, *args, jar="fixture"):
+        cookies = f"/tmp/{jar}.cookies"
+        return run("docker", "exec", self.web, "curl", "-fsS", "--max-time", "15",
+                   "-c", cookies, "-b", cookies, *args,
+                   "http://127.0.0.1:8080/" + path)
+
+    def login(self, jar):
+        self.assertTrue('id="login_user"' in self.request("index.php", jar=jar), "Missing login form")
+        self.assertEqual(self.request("admin.php", "-o", "/dev/null", "-w", "%{http_code}", jar=jar), "302")
+        self.assertEqual(self.request("index.php", "-o", "/dev/null", "-w", "%{redirect_url}",
+                                      "-d", "login_user=admin&pass_user=fixture-only", jar=jar),
+                         "http://127.0.0.1:8080/debug")
+        self.assertTrue('id="admin-content"' in self.request("admin.php", jar=jar), "Missing admin page")
+
+    def disconnect(self):
+        path = "sogo-auth.php?disconnect=1"
+        header = ("-H", "X-SOGo-Disconnect: 1")
+        def status(*args, jar="fixture"):
+            return self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}", *args, jar=jar)
+
+        self.assertEqual(status("-X", "POST", *header, jar="direct"), "204")
+        self.assertEqual(self.request("sogo-session.php", "-X", "POST"), "11")
+        self.assertEqual(status(*header), "405")
+        self.assertEqual(status("-X", "POST"), "403")
+        self.assertEqual(status("-X", "POST", *header, "-H", "Sec-Fetch-Site: cross-site"), "403")
+        self.assertEqual(self.request("sogo-session.php"), "11")
+        for _ in range(2):
+            self.assertEqual(status("-X", "POST", *header, "-H", "Sec-Fetch-Site: same-origin"), "204")
+            self.assertEqual(self.request("sogo-session.php"), "00")
+        self.assertTrue('id="admin-content"' in self.request("admin.php"), "Disconnect ended Mailcow login")
+
+    def test_upgrade_rollback_and_retry(self):
+        # Leave the same MariaDB and Redis running throughout, as in production.
+        for index, image in enumerate((LEGACY_IMAGE, PHP85_IMAGE, LEGACY_IMAGE, PHP85_IMAGE)):
+            php = self.start("php", "--volumes-from", self.db + ":ro",
+                             "-v", f"{ROOT}/data/web:/web:ro",
+                             "-v", f"{Path(__file__).with_suffix('.php')}:/fixture/otp-redirect.php:ro",
+                             "--tmpfs", "/web/templates/cache:uid=82,gid=82",
+                             "-v", f"{INI_DIR.parent}/php-fpm.d/pools.conf:/usr/local/etc/php-fpm.d/z-pools.conf:ro",
+                             "-v", f"{INI_DIR}/other.ini:/usr/local/etc/php/conf.d/zzz-other.ini:ro",
+                             "-v", f"{INI_DIR}/upload.ini:/usr/local/etc/php/conf.d/upload.ini:ro",
+                             "-v", f"{INI_DIR}/opcache-recommended.ini:/usr/local/etc/php/conf.d/opcache-recommended.ini:ro",
+                             "-e", "DBNAME=fixture", "-e", "DBUSER=fixture", "-e", "DBPASS=fixture",
+                             "-e", "REDISPASS=fixture", "-e", "MAILCOW_HOSTNAME=mail.example.test",
+                             "-e", "MAILCOW_PASS_SCHEME=BLF-CRYPT", "-e", "MASTER=y",
+                             "--entrypoint", "php-fpm", image, "-F", "-d", "session.save_handler=redis",
+                             "-d", 'session.save_path="tcp://redis:6379?auth=fixture"')
+            run("docker", "exec", php, "php", "/web/inc/init_db.inc.php")
+            self.assertEqual(self.sql("SELECT version FROM versions WHERE application='db_schema'"),
+                             "20112024_1105")
+            if index == 0:
+                password = run("docker", "exec", php, "php", "-r",
+                               "echo password_hash('fixture-only', PASSWORD_BCRYPT);")
+                self.sql("UPDATE admin SET password='{BLF-CRYPT}" + password + "' WHERE username='admin'")
+                self.login("fixture")
+            elif image == PHP85_IMAGE:
+                self.login(f"fresh-{index}")
+            self.assertEqual(self.request("otp-redirect.php", "-o", "/dev/null", "-w", "%{redirect_url}"),
+                             "http://127.0.0.1:8080/debug")
+            # The GUI auth subrequest has its own bootstrap, unlike DAV or the login page.
+            for jar in ("anonymous", "fixture"):
+                self.assertEqual(self.request("internal-auth", "-o", "/dev/null", "-w", "%{http_code}",
+                                              "-H", "X-Original-URI: /SOGo/so/user@example.test/Mail/view",
+                                              jar=jar), "200")
+            self.disconnect()
+            response = self.request("admin.php", "-w", "%{http_code}")
+            self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
+            self.assertTrue('id="admin-content"' in response, "Missing admin page")
+            self.assertTrue('id="quarantinetable"' in self.request("quarantine.php"), "Missing quarantine page")
+            # Stop just this PHP instance before reusing its network alias.
+            run("docker", "stop", php)
+            time.sleep(2)  # Wait for the one-second resolver cache to expire.

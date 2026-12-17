@@ -311,9 +311,71 @@ async function mailbox(page) {
   console.log('Message menu: native selection, move/copy, attachments, confirmation, stale target, reply, draft and viewport passed.');
 }
 
+async function disconnect(browser) {
+  // The packaged bootstrap applies this patch before starting SOGo.
+  const template = execFileSync('docker', ['run', '--rm', '--network=none', '--pull=never',
+    '--entrypoint', 'patch', image, '-R', '-s', '-o', '-', '-i', '/navMailcowBtns.diff',
+    resources + '../Templates/UIxTopnavToolbar.wox'], { encoding: 'utf8' });
+  assert.match(template, /onclick="mc_logout\(\);"[^>]+ng-href="#">\s*<md-icon>settings_power<\/md-icon>/);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const requests = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const folder = '/SOGo/so/user%40example.test/';
+  const origin = 'https://mail.example.test';
+  const handler = '/sogo-auth.php?disconnect=1';
+  let fail = true;
+  await page.route('**/*', async route => {
+    const req = route.request(), url = req.url();
+    if (url === origin + folder + 'Mail/view') {
+      return route.fulfill({ contentType: 'text/html', body: `<body>
+        <form name="preferencesForm" class="ng-dirty"></form>
+        <md-toolbar><div class="sg-toolbar-group-last">
+          <a class="md-icon-button" href="#" onclick="mc_logout();"><md-icon>settings_power</md-icon></a>
+        </div></md-toolbar></body>` });
+    }
+    requests.push([req.method(), url, req.headers()['x-sogo-disconnect']]);
+    if (url === origin + handler) return route.fulfill({ status: fail ? 503 : 204 });
+    if (url === origin + folder + 'logoff') return route.fulfill({ status: 302, headers: { Location: '/SOGo/' } });
+    if (url === origin + '/SOGo/') return route.fulfill({ contentType: 'text/html', body: '<form name="loginForm"></form>' });
+    return route.abort();
+  });
+  for (const pathType of ['native', 'proxy']) {
+    await page.goto(origin + folder + 'Mail/view');
+    await page.evaluate(({ folder, pathType }) => {
+      window.UserLogoffPath = pathType === 'native' ? '../logoff' : '';
+      window.UserFolderURL = folder;
+      if (pathType === 'proxy') document.querySelector('a').removeAttribute('onclick');
+    }, { folder, pathType });
+    await page.addScriptTag({ path: path.join(config, 'custom-sogo.js') });
+    const icon = page.locator('md-icon');
+    await icon.click();
+    await page.locator('dialog button').click();
+    assert.deepEqual(requests, []);
+    await page.locator('form').evaluate(form => form.classList.remove('ng-dirty'));
+    if (fail) {
+      await icon.click();
+      await page.locator('dialog button').click();
+      assert.deepEqual(requests.splice(0), [['POST', origin + handler, '1']]);
+      fail = false;
+    }
+    await icon.evaluate(node => { node.click(); node.click(); });
+    await page.locator('form[name=loginForm]').waitFor({ state: 'attached' });
+    assert.deepEqual(requests.splice(0), [
+      ['POST', origin + handler, '1'], ['GET', origin + folder + 'logoff', undefined],
+      ['GET', origin + '/SOGo/', undefined]
+    ]);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Disconnect: native and proxy logoff, unsaved preferences, retry and double click passed.');
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
   try {
+    await disconnect(browser);
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
