@@ -411,6 +411,36 @@
       '}'
     ].join(''));
 
+    if (nordic) {
+      // Use real palette colors for conversations. Keep the paired inversion
+      // filters for table layouts and leave compiled attachments alone.
+      const body = ':is(.mailer_plaincontent, .mailer_htmlcontent)';
+      const pane = `#detailView.sg-dark-mail-preview .mailer_mailcontent:has(> .sg-mail-part > ${body}):not(:has(table))`;
+      const part = `${pane} > .sg-mail-part`;
+      const message = `${part} > ${body}`;
+      $mdThemingProvider.registerStyles([
+        '@media screen {',
+        `${pane}, ${part} {`,
+        `  background-color: ${ui.panel} !important;`,
+        `  color: ${ui.text} !important;`,
+        '}',
+        `${part}, ${part} :is(img, video, canvas, svg) { filter: none; }`,
+        `${message}, ${message} :where(div, p, span, font, pre, code, b, strong, i, em, small, ul, ol, li, h1, h2, h3, h4, h5, h6, a, blockquote) {`,
+        '  background-color: transparent !important;',
+        '  color: inherit !important;',
+        '  overflow-wrap: anywhere;',
+        '}',
+        `${message} blockquote {`,
+        `  color: ${ui.secondary} !important;`,
+        `  border-inline-start: 2px solid ${ui.line} !important;`,
+        '  margin-inline: 0 !important;',
+        '  padding-inline-start: 0.85em !important;',
+        '}',
+        `${message} a[href] { color: ${ui.link} !important; text-decoration: underline; }`,
+        '}'
+      ].join(''));
+    }
+
     $mdThemingProvider.theme('default')
       .primaryPalette('blue', {
         'default': '800',
