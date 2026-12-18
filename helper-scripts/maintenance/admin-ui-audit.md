@@ -38,8 +38,15 @@ No change to the sign-in endpoints, mail services or SQL schema is required.
   web worker can write the parent directory. Keep legacy cached templates,
   live mail configuration and Redis branding in place. Verify that anonymous
   requests to management pages still redirect and that login, JS, CSS and
-  SOGo load. On this baseline a Git switch back to `legacy` reverts the UI;
-  check the routes again. Do not revert the VM or mailbox data for a UI issue.
+  SOGo load. After promotion, `legacy` includes the console. For an immediate
+  rollback of this release, verify the previous revision (`0219176dd`) and
+  checkout state before switching to a recovery branch at that revision.
+  Recheck the same routes. Do not revert the VM or mailbox data for a UI issue.
+- Artwork is independent of the code release. Record the previous values and
+  absence of each of `MAIN_LOGO`, `MAIN_LOGO_DARK` and `SITE_ICON` privately
+  before replacement. To revert, restore only these slots. Reset previously
+  absent slots to use their defaults. Check both themes and the browser icon
+  in a fresh window. A branch switch alone will not change the saved artwork.
 
 The December rehearsal used isolated PHP-FPM 8.5.14, Nginx 1.30.9, MariaDB
 10.11 and Redis 7.4 with generated identities and no production mounts. It
