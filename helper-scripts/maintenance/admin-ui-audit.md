@@ -20,6 +20,13 @@ browser icon is a square PNG (up to 256 px and 128 KiB) stored as `SITE_ICON`
 alongside the existing Redis logo keys. No site-specific artwork is bundled.
 No change to the sign-in endpoints, mail services or SQL schema is required.
 
+The three-way appearance control replaces the old dark switch. Nordic Blue
+shares the dark stylesheet and logo but has separate console colors. Check
+keyboard selection, reload, both OS defaults, existing Light/Dark preference
+migration and all three choices at sign-in, recovery and on the dashboard.
+The host-only `mc_theme` cookie stores only the appearance choice, not an
+identity. The previous UI at `1c8da169e` ignores it on rollback.
+
 ### Management and security checks
 
 - The existing PHP routes, ACLs and CSRF-protected actions remain authoritative.
@@ -45,7 +52,7 @@ No change to the sign-in endpoints, mail services or SQL schema is required.
 - Artwork is independent of the code release. Record the previous values and
   absence of each of `MAIN_LOGO`, `MAIN_LOGO_DARK` and `SITE_ICON` privately
   before replacement. To revert, restore only these slots. Reset previously
-  absent slots to use their defaults. Check both themes and the browser icon
+  absent slots to use their defaults. Check all three themes and the browser icon
   in a fresh window. A branch switch alone will not change the saved artwork.
 
 The December rehearsal used isolated PHP-FPM 8.5.14, Nginx 1.30.9, MariaDB
@@ -165,9 +172,9 @@ regeneration and Fail2ban reset (`js/site/admin.js:24`) with in-page dialogs.
 
 Keep shared API actions and CSRF behavior in `js/build/011-api.js`, server
 role checks, and existing table sources such as `get/mailbox/datatables`,
-`get/quarantine/all` and `get/mailq/all`. Do not add browser storage for
-preferences: the existing login script clears local storage and restores the
-theme (`js/site/index.js`). Use account settings for new durable preferences.
+`get/quarantine/all` and `get/mailq/all`. Keep the login script's local storage
+cleanup (`js/site/index.js`). The appearance preference must also work before
+sign-in. Use account settings for new per-account preferences.
 
 Before rollout, test with separate admin, delegated admin and mailbox-user
 fixtures: navigate, search, paginate, edit, cancel, reopen, retry, complete,

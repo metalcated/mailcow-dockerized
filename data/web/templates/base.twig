@@ -10,17 +10,37 @@
 
   <link rel="stylesheet" href="{{ css_path }}">
   <script>
-    // check if darkmode is preferred by OS or set by localStorage
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches && localStorage.getItem("theme") !== "light" ||
-        localStorage.getItem("theme") === "dark") {
-      var head  = document.getElementsByTagName('head')[0];
-      var link  = document.createElement('link');
-      link.id   = 'dark-mode-theme';
-      link.rel  = 'stylesheet';
-      link.type = 'text/css';
-      link.href = '/css/themes/mailcow-darkmode.css';
-      head.appendChild(link);
+    // Select the palette before first paint, including on anonymous pages.
+    function setConsoleTheme(mode, remember) {
+      if (!['light', 'dark', 'nordic'].includes(mode)) return;
+      document.documentElement.dataset.mcTheme = mode;
+      document.querySelector('meta[name="theme-color"]').content =
+        {light: '#ffffff', dark: '#272c32', nordic: '#091c36'}[mode];
+      const existing = document.getElementById('dark-mode-theme');
+      if (mode === 'light') {
+        if (existing) existing.remove();
+      } else if (!existing) {
+        const link = document.createElement('link');
+        link.id = 'dark-mode-theme';
+        link.rel = 'stylesheet';
+        link.href = '/css/themes/mailcow-darkmode.css';
+        document.head.appendChild(link);
+      }
+      if (remember) {
+        try {
+          document.cookie = 'mc_theme=' + mode + '; Path=/; Max-Age=31536000; SameSite=Lax' +
+            (location.protocol === 'https:' ? '; Secure' : '');
+        } catch (_) { /* Storage may be blocked. The switch still works on this page. */ }
+      }
     }
+    (function () {
+      let saved, legacy;
+      try { saved = document.cookie.match(/(?:^|;\s*)mc_theme=(light|dark|nordic)(?:;|$)/); } catch (_) {}
+      if (saved) return setConsoleTheme(saved[1]);
+      try { legacy = localStorage.getItem('theme'); } catch (_) {}
+      if (legacy === 'dark' || legacy === 'light') return setConsoleTheme(legacy, true);
+      setConsoleTheme(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    })();
   </script>
 
   <link rel="icon" href="{{ site_icon|default('/favicon.png') }}" type="image/png">
@@ -31,13 +51,8 @@
 <header class="mc-top">
   {% if mailcow_cc_role %}<button class="mc-menu" type="button" aria-controls="mc-nav" aria-expanded="false" title="{{ lang.header.navigation }}" aria-label="{{ lang.header.navigation }}"><i class="bi bi-layout-sidebar"></i></button>{% endif %}
   <a class="mc-brand" href="/">{% include 'brand.twig' %}</a>
+  {% include 'theme-picker.twig' %}
   <ul class="mc-tools">
-        <li class="nav-item">
-          <div class="nav-link form-check form-switch my-auto d-flex align-items-center">
-            <label class="form-check-label" for="dark-mode-toggle"><i class="bi bi-moon-fill"></i></label>
-            <input class="form-check-input ms-2" type="checkbox" id="dark-mode-toggle" aria-label="{{ lang.header.theme_switch }}">
-          </div>
-        </li>
         {% if mailcow_locale %}
         <li class="nav-item dropdown{% if available_languages|length == 1 %}lang-link-disabled{% endif %}">
           <a href="#" id="languageDropdown" aria-label="{{ mailcow_locale }}" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-expanded="false">{{ mailcow_locale|split('-')|first|upper }}</a>

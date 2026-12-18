@@ -1,4 +1,4 @@
-/* Shared administration shell. Use the same switch as the existing theme loader. */
+/* Shared administration shell. */
 .mc-ui {
   --mc-bg:#f5f7fa; --mc-panel:#fff; --mc-line:#dce2ea; --mc-text:#1d2839;
   --mc-muted:#59697c; --mc-accent:#205ed5; --mc-tint:#e8f0ff; --mc-ok:#097557;
@@ -7,13 +7,22 @@
   margin:0; padding:0; background:var(--mc-bg); color:var(--mc-text);
   font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
-html:has(#dark-mode-theme) .mc-ui {
+html[data-mc-theme="dark"] .mc-ui {
   color-scheme:dark;
   --mc-bg:#1c2025; --mc-panel:#272c32; --mc-line:#414851; --mc-text:#f0f3f7;
   --mc-muted:#b7c1cd; --mc-accent:#91baff; --mc-tint:#303f56;
   --mc-ok:#66ddb5; --mc-danger:#ff98a2; --mc-warning:#ffcd78;
   --mc-field:#20252b; --mc-edge:#4b5561; --mc-hover:#353d47;
 }
+html[data-mc-theme="nordic"] .mc-ui {
+  color-scheme:dark;
+  --mc-bg:#0c1627; --mc-panel:#15243b; --mc-line:#2a3e5a; --mc-text:#e6f0ff;
+  --mc-muted:#a7bcda; --mc-accent:#96c4ff; --mc-tint:#1e3c64;
+  --mc-ok:#81d9bf; --mc-danger:#ff9da5; --mc-warning:#ffda91;
+  --mc-field:#091c36; --mc-edge:#355175; --mc-hover:#1b3351;
+}
+html[data-mc-theme="nordic"] :is(.mc-top,#mc-nav) { background:var(--mc-field); border-color:#1e344f }
+html[data-mc-theme="nordic"] #mc-nav [aria-current] { color:white }
 .mc-ui :focus-visible { outline:3px solid var(--mc-accent); outline-offset:2px }
 .mc-ui .text-muted, .mc-ui small { color:var(--mc-muted) !important }
 .mc-ui .overlay { background:var(--mc-bg) }
@@ -266,7 +275,28 @@ html:has(#dark-mode-theme) .mc-ui {
 .mc-ui .brand-icon img { width:32px; height:32px }
 .mc-ui .brand-icon { height:58px }
 .mc-ui .brand-night { background:#272c32 }
-.mc-tools { list-style:none; display:flex; gap:14px; align-items:center; margin:0 0 0 auto; padding:0 }
+.mc-theme {
+  display:flex; flex:none; margin-inline-start:auto; padding:2px; gap:2px;
+  background:var(--mc-bg); border:1px solid var(--mc-edge); border-radius:8px;
+}
+.mc-theme label { position:relative; margin:0; width:34px; height:32px }
+.mc-theme input {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:pointer;
+}
+.mc-theme span {
+  display:grid; place-items:center; height:100%; color:var(--mc-muted); font-size:15px;
+  border:1px solid transparent; border-radius:5px; pointer-events:none;
+}
+.mc-theme input:hover + span { background:var(--mc-hover); color:var(--mc-text) }
+.mc-theme input:checked + span { background:var(--mc-tint); color:var(--mc-accent); border-color:currentColor }
+.mc-theme input:focus-visible + span { outline:2px solid var(--mc-accent); outline-offset:1px }
+.mc-theme input:is(:hover,:focus-visible) + span::after {
+  content:attr(data-label); position:absolute; top:calc(100% + 8px); z-index:1;
+  background:var(--mc-text); color:var(--mc-bg); border-radius:5px; padding:5px 9px;
+  font-size:12px; font-weight:500; line-height:1.5; white-space:nowrap;
+}
+.mc-theme label:last-child span::after { right:0 }
+.mc-tools { list-style:none; display:flex; gap:14px; align-items:center; margin:0; padding:0 }
 .mc-tools .nav-link { padding:6px; color:var(--mc-text) !important; display:flex; align-items:center; gap:5px }
 .mc-tools .username-lia { max-width:180px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .mc-tools .dropdown-menu { max-height:70vh; overflow:auto; max-width:90vw }
@@ -422,7 +452,9 @@ html:has(#dark-mode-theme) .mc-ui {
 }
 @media(max-width:680px) {
   .mc-ui { --mc-top:96px }
-  .mc-top { display:grid; grid-template-columns:38px minmax(0,1fr); grid-template-rows:44px 40px; gap:2px 8px; padding-top:5px }
+  .mc-top { display:grid; grid-template-columns:38px minmax(0,1fr) auto; grid-template-rows:44px 40px; gap:2px 8px; padding-top:5px }
+  .mc-public .mc-top { grid-template-columns:minmax(0,1fr) auto }
+  .mc-theme label { width:36px; height:36px }
   .mc-tools { grid-column:1/-1; width:100%; justify-content:space-between }
   .mc-tools .nav-link { padding:3px; font-size:13px }
   .mc-tools .username-lia { max-width:72px }

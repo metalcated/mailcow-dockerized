@@ -27,7 +27,7 @@
 .mc-ui .modal-content { max-height:calc(100dvh - 3.5rem) }
 .mc-ui .modal-body { overflow:auto; overscroll-behavior:contain }
 .mc-ui .modal .btn-close, .mc-ui .mc-notice .btn-close { opacity:.8 }
-html:has(#dark-mode-theme) .mc-ui :is(.modal,.mc-notice) .btn-close { filter:brightness(0) invert(1) }
+html:is([data-mc-theme="dark"],[data-mc-theme="nordic"]) .mc-ui :is(.modal,.mc-notice) .btn-close { filter:brightness(0) invert(1) }
 .mc-ui .alert { color:var(--mc-text); background:var(--mc-bg); border:1px solid var(--mc-line); border-inline-start:4px solid var(--mc-accent); border-radius:6px }
 .mc-ui .alert a { color:var(--mc-accent) }
 .mc-ui .alert-warning { border-inline-start-color:var(--mc-warning) }
