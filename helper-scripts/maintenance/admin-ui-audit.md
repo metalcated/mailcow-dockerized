@@ -1,0 +1,106 @@
+# Mailcow administration UI: first pass
+
+Baseline: `legacy` at `0219176dd`, 17 December 2026. This is a review, not a
+deployment. The Docker API reconnect merge changed no files under `data/web`.
+Source references below are relative to that directory at the baseline.
+
+## Fix before reskinning
+
+### 1. Canceling a restart does not discard the old target
+
+**Observed in an isolated Chrome fixture, not on a live service.** The shared
+dialog in `templates/modals/footer.twig:293` is used by both the SOGo shortcut
+in `templates/base.twig` and container rows in `templates/debug.twig:217`.
+In `js/build/013-mailcow.js:274`, each show event adds a click handler capturing
+that opening's service. Closing the dialog does not remove it.
+
+Using the shipped jQuery, Bootstrap, shared script and modal markup with all
+requests intercepted: open SOGo, cancel (zero requests), open Rspamd, confirm
+once. The label showed Rspamd but the browser requested **both** services.
+After a simulated failure the button stayed disabled on reopen. No restart
+was performed. Until fixed, reload the page after dismissing a restart dialog.
+
+Bind the confirmation once, set the current target on show and clear it on
+close. Keep one request in flight, prevent changes of target during submission
+and restore controls on failure. Preserve the admin gate and existing response
+contract in `inc/ajax/container_ctrl.php`. Test cancel, same/different reopen,
+double click, failure, timeout, retry and success with mocked requests only.
+Each deliberate confirmation should address exactly the service shown.
+
+### 2. Statistics can stop refreshing after an error
+
+`js/site/debug.js:1295` schedules the next host poll only after success.
+At lines 1338-1427 the per-container poll sets its state to running before
+fetching, but only clears it on success. In a local browser test returning
+a non-JSON 503, no host retry was scheduled; the next container tick skipped
+the still-running entry. This is separate from the Docker API Redis listener.
+
+Show the last successful sample time and stale status. Schedule a bounded
+retry on failure, release only the matching pending request, and stop work
+for collapsed panels. Test slow responses, closing/reopening during a request,
+switching tabs and recovery without duplicating timers or chart samples.
+
+### 3. Missing dark branding silently switches to the stock image
+
+**Live read-only check:** the normal PNG matched the operator's original.
+The separate dark setting was empty. On the public login and password reset
+pages, Chrome showed the normal logo at 250 x 49 and the stock dark logo at
+250 x 217. Checked 1366 x 900 with light preference and 375 x 790 with dark
+preference, toggling and restoring on login. Neither viewport overflowed.
+No forms were submitted. Signed-in surfaces were inspected in source only.
+
+- Current control: System > Configuration > Options > Customize > Change logo.
+  Upload just **Inverted for dark mode** to keep **Normal**. **Reset to
+  default** clears both (`inc/triggers.inc.php:171`). No redesign is required.
+- `inc/header.inc.php:42` reads two separate values. In `templates/base.twig`,
+  `index.twig`, `reset-password.twig` and `debug.twig`, an empty dark source
+  goes straight to the stock asset. `js/build/013-mailcow.js:325` toggles
+  which image is visible; it does not choose the fallback.
+- Prefer a shared rendering rule: explicit dark asset, otherwise normal on
+  a light backing, otherwise stock. Keep the normal choice unchanged. Never
+  write a derived dark value into storage or show it as a second upload.
+  Keep the settings preview and independent Rspamd artwork distinct.
+- Test neither, normal only, dark only and both. Check initial OS theme,
+  manual switch, refresh, login, reset, navigation, Information, logo preview,
+  narrow screens and a wide wordmark. Keep personal artwork out of the fork.
+
+## Navigation and workflow inventory
+
+| Surface | Access and behavior to preserve |
+| --- | --- |
+| `/` and `/reset-password` | Login, recovery, language, announcements, MFA and FIDO2. In `index.php`, a pending OAuth request takes priority over role landing pages. |
+| `/debug` (System > Information) | Admin landing page. Host/container stats, service actions, log tables and Rspamd history. Preserve lazy loading and chart visibility. |
+| `/admin` (System > Configuration) | Admin only. 14 enabled panels in `templates/admin.twig` including access, DKIM, routing, quarantine settings and customization. LDAP is commented out. |
+| `/mailbox` (Email > Configuration) | Admin and domain admin landing/workspace. 11 panel includes for a full admin. Respect delegated domains, template restrictions and per-action ACLs. |
+| `/edit` paths | `edit.php` dispatches by object and role; users can also reach permitted filters, sync jobs and app passwords. Preserve row identity, validation and return to list. |
+| `/quarantine` and `/queue` | Quarantine is signed-in and scoped; queue is admin only. Preserve message preview, selection counts, release vs deletion, retry and empty states. |
+| `/user` | Domain admin and mailbox user have separate templates. Preserve role switching, return from delegated login, app passwords and sign-out. |
+
+## First design increment
+
+Start with **System > Information**, the actual admin landing page. Group
+health, host metrics, container details and logs so an operator can find a
+degraded service before opening a chart. Separate inspection from restart
+controls. Distinguish **System settings** from **Domains and mailboxes**,
+currently both labeled Configuration. Keep URLs and translated labels.
+
+Keep the PHP/Twig controllers, Bootstrap 5.1.3 JS, jQuery, DataTables and
+Chart.js for the first pass. Use shared light/dark surface, text, border and
+focus styles with a restrained blue accent. Check responsive tab-to-accordion
+behavior, long names, action overflow and keyboard focus. Restore zoom and
+give the theme toggle an accessible label (`templates/base.twig:6`, login and
+reset templates). Replace native confirmation prompts such as API key
+regeneration and Fail2ban reset (`js/site/admin.js:24`) with in-page dialogs.
+
+Keep shared API actions and CSRF behavior in `js/build/011-api.js`, server
+role checks, and existing table sources such as `get/mailbox/datatables`,
+`get/quarantine/all` and `get/mailq/all`. Do not add browser storage for
+preferences: the existing login script clears local storage and restores the
+theme (`js/site/index.js`). Use account settings for new durable preferences.
+
+Before rollout, test with separate admin, delegated admin and mailbox-user
+fixtures: navigate, search, paginate, edit, cancel, reopen, retry, complete,
+sign out and sign back in. Check restricted actions, failed responses,
+light/dark contrast, mobile, keyboard, and rollback to the prior assets.
+Authenticated walkthroughs and real state-changing operations were **not**
+part of this audit.
