@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
+const {sample} = require('./admin-preview/samples.cjs');
 const web = path.resolve(__dirname, '../../data/web');
 const read = file => fs.readFileSync(path.join(web, file));
 const bundle = dir => fs.readdirSync(path.join(web,dir)).sort().map(f=>read(dir+'/'+f)).join('\n');
@@ -61,36 +62,8 @@ async function render(browser, view, role='admin', width=1360, dark=false, logo=
       calls.push(key);
       return route.fulfill({json:[0,1].map(i=>({read:new Date(i*5000),networks:{},blkio_stats:{io_service_bytes_recursive:[]}}))});
     }
-    if (key === '/api/v1/get/rspamd/actions') return route.fulfill({json:[['reject',42],['add header',135],['no action',1583]]});
-    if (key === '/api/v1/get/admin/all') return route.fulfill({json:[{username:'operator',active:1,tfa_active:1}]});
-    if (key === '/api/v1/get/mailq/all') return route.fulfill({json:['Billing','Sales'].map((name,i)=>({
-      queue_id:'A32F106'+i,queue_name:'deferred',arrival_time:1797522560-300*i,message_size:16088+i*2342,
-      sender:name.toLowerCase()+'@example.org',recipients:['team@example.net']
-    }))});
-    if (key.startsWith('/api/v1/get/postcat/')) return reply('text/plain','Sample queued message');
-    if (key === '/api/v1/get/quarantine/all') return route.fulfill({json:['Daily offer','Product newsletter','Subscriber update'].map((subject,i)=>({
-      id:30-i,qid:'FA0320'+i,sender:'news@example.net',rcpt:'sales@example.org',subject,created:1797523520-200*i,
-      action:i?'add header':'reject',score:i?8:16,notified:1,virus_flag:0
-    }))});
-    if (key === '/inc/ajax/qitem_details.php') return route.fulfill({json:{subject:'Sample message '+url.searchParams.get('id'),
-      header_from:'news@example.net',env_from:'news@example.net',text_plain:'Preview text',text_html:'',recipients:[]}});
-    if (key.startsWith('/api/v1/get/last-login/')) return route.fulfill({json:{ui:{time:null},sasl:[]}});
-    if (key.startsWith('/api/v1/get/logs/watchdog')) return route.fulfill({json:[{time:1797523520,service:'DNS',lvl:100,hpnow:5,hptotal:5,hpdiff:0}]});
-    if (key === '/api/v1/get/mailbox/datatables') {
-      const data = ['Accounts','Billing','Helpdesk','Operations','Reports','Sales','Support'].map((name,i)=>{
-        const percent = [34,52,19,67,13,26,48][i];
-        const login = 1797523520 - i*1234;
-        return {name,username:name.toLowerCase()+'@example.org',domain:'example.org',active:1,
-          messages:1048+139*i,quota:10737418240,quota_used:Math.floor(10737418240*percent/100),
-          max_quota_for_mbox:21474836480,percent_in_use:percent,percent_class:'success',tags:[],
-          last_imap_login:login,last_smtp_login:login-702,last_sso_login:login-1372,
-          attributes:{passwd_update:'2026-11-11 13:00:00',imap_access:1,smtp_access:1,sieve_access:1,
-            sogo_access:1,quarantine_notification:'daily',quarantine_category:'reject'}};
-      });
-      return route.fulfill({json:{draw:Number(url.searchParams.get('draw')),recordsTotal:data.length,recordsFiltered:data.length,data}});
-    }
-    if (key.endsWith('/datatables')) return route.fulfill({json:{recordsTotal:0,recordsFiltered:0,data:[]}});
-    return route.fulfill({json:[]});
+    const json = sample(url);
+    return typeof json === 'string' ? reply('text/plain',json) : route.fulfill({json});
   });
   await page.goto('https://test.invalid/'+view);
   await page.waitForFunction(()=>!!window.mailcow_alert_box);
@@ -174,6 +147,12 @@ async function test(browser) {
     if (view === 'mailbox') {
       assert.equal(await p.locator('#tab-tls-policy').count(),role === 'admin' ? 1 : 0);
       assert.equal(await p.locator('#tab-mailboxes').count(),1);
+      if (role === 'domainadmin') {
+        assert.equal(await p.locator('[data-bs-target="#collapse-tab-bcc-filters"]:visible').count(),0);
+        await p.click('[data-bs-target="#collapse-tab-mailboxes"]');
+        await p.waitForSelector('#collapse-tab-mailboxes.show');
+        await p.waitForSelector('#mailbox_table tbody [data-id=mailbox]');
+      }
       if (role === 'admin') {
         const showMailboxes = async()=>{
           if (!await p.locator('#tab-mailboxes').isVisible()) {
@@ -194,6 +173,8 @@ async function test(browser) {
           if (!await edit.count()) await p.locator('#mailbox_table tbody tr').filter({hasText:'billing@example.org'}).first().locator('td').first().click();
           await edit.first().click();
           const name = p.locator('[data-id="editmailbox"] input[name=name]');
+          assert.equal(await p.locator('.mc-identity').textContent(),'billing@example.org');
+          assert.equal(await name.getAttribute('id'),await p.locator('label[for=mailbox-name]').getAttribute('for'));
           assert.equal(await name.inputValue(),'Billing');
           await name.fill('Unsaved edit');
           await p.click('[data-bs-target="#mpushover"]');
@@ -255,6 +236,8 @@ async function test(browser) {
       }
     }
     if (view === 'queue') {
+      await p.waitForSelector('#queuetable tbody [name="multi_select"]:visible');
+      assert.equal(await p.locator('.mc-queue-tools .btn-group #super_delete').count(),0);
       await p.click('#super_delete');
       await p.click('#action-review .btn-secondary');
       assert.equal(await p.locator('#action-review:visible').count(),0);

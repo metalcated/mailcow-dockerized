@@ -1,12 +1,16 @@
 {% extends 'base.twig' %}
 
 {% block content %}
-<a href="{{ return_to }}">&#8592; {{ lang.edit.previous }}</a>
+<a class="mc-back" href="{{ return_to }}">&#8592; {{ lang.edit.previous }}</a>
 <div class="row my-4">
   <div class="col-md-12">
-    <div class="card">
-      <div class="card-header fs-5">
-        <span>{{ lang.edit.title }}</span>
+    <div class="card mc-editor">
+      <div class="card-header">
+        <h1 class="mc-title my-0">{{ lang.edit.title }}</h1>
+        {% if result and not access_denied %}
+          {% set identity = result.username|default(result.address|default(result.domain_h_name|default(''))) %}
+          {% if identity %}<span class="mc-identity">{{ identity }}</span>{% endif %}
+        {% endif %}
       </div>
       <div class="card-body">
         {% block inner_content %}
@@ -20,7 +24,7 @@
     </div>
   </div>
 </div>
-<a href="{{ return_to }}">&#8592; {{ lang.edit.previous }}</a>
+<a class="mc-back" href="{{ return_to }}">&#8592; {{ lang.edit.previous }}</a>
 
 <script type='text/javascript'>
   var lang_user = {{ lang_user|raw }};

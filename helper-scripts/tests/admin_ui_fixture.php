@@ -59,6 +59,16 @@ foreach (['clamd','dockerapi','dovecot','mysql','nginx','postfix','redis','rspam
     'State'=>['Running'=>$name !== 'clamd', 'StartedAtHR'=>'2026-12-17T12:00:00Z']
   ];
 }
+if (getenv('MC_UI_PREVIEW') === '1') {
+  $data['ui_texts']['title_name'] = $data['ui_texts']['main_name'] = 'Mail console';
+  $data['logo'] = $data['logo_dark'] = $data['site_icon'] = '/gn.png';
+  $data['mailcow_info']['mailcow_branch'] = 'Preview';
+  $data['available_languages'] = ['en-gb'=>'English'];
+  $data['quarantine_notification'] = 'daily';
+  $data['quarantine_category'] = 'reject';
+  if ($role === 'user') $data['mailcow_cc_username'] = 'sales@example.org';
+  if ($role === 'domainadmin') $data['mailcow_cc_username'] = 'manager';
+}
 if ($page === 'edit') {
   $data['acl'] = ['pushover'=>1];
   $data['mailbox'] = 'billing@example.org';
@@ -68,5 +78,19 @@ if ($page === 'edit') {
     'quota'=>10737418240, 'max_new_quota'=>21474836480, 'tags'=>[], 'attributes'=>[]
   ];
   $page = 'edit/mailbox';
+  if (getenv('MC_UI_PREVIEW') === '1') {
+    $record = json_decode(getenv('MC_UI_RECORD'), true, 512, JSON_THROW_ON_ERROR);
+    $type = $record['type'];
+    if (!in_array($type, ['domain','mailbox','alias'], true)) exit(2);
+    $page = 'edit/'.$type;
+    $data['uri'] = '/'.$page.'/'.rawurlencode($record['key']);
+    $data[$type] = $record['key'];
+    $data['result'] = $record['row'];
+    if ($type === 'mailbox') {
+      $data['result']['max_new_quota'] = $data['result']['max_quota_for_mbox'];
+      $data['mailbox_details'] = $data['result'];
+    }
+    if ($type === 'alias') $data['goto'] = $data['result']['goto'];
+  }
 }
 echo $twig->render($page.'.twig', $data);

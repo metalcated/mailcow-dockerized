@@ -122,7 +122,8 @@ $(document).ready(function() {
           key += ':' + id;
         }
 
-        var tab_id = $(e.target).attr('data-bs-target').substring(1);
+        if (!this.dataset.bsTarget) return;
+        var tab_id = this.dataset.bsTarget.substring(1);
         localStorage.setItem(key, tab_id);
       });
       // remember mobile tabs
@@ -162,7 +163,8 @@ $(document).ready(function() {
   $(document).on("shown.bs.collapse shown.bs.tab", function (e) {
 	  var target = $(e.target);
 	  if($(window).width() <= 767) {
-		  var offset = target.offset().top - 60;
+		  var panel = target.closest('.responsive-tabs .card');
+		  var offset = (panel.length ? panel : target).offset().top - ($('.mc-top').outerHeight() || 0) - 10;
 		  $("html, body").stop().animate({
 		    scrollTop: offset
 		  }, 100);

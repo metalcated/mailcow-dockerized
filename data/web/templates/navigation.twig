@@ -12,7 +12,8 @@
     {% if item[3] %}
       {% if item[4]|default %}<div class="mc-section">{{ item[4] }}</div>{% endif %}
       <a href="/{{ item[0] }}" title="{{ item[2] }}" aria-label="{{ item[2] }}"
-         {% if uri in ['/' ~ item[0], '/' ~ item[0] ~ '.php'] %}aria-current="page"{% endif %}>
+         {% if uri in ['/' ~ item[0], '/' ~ item[0] ~ '.php'] %}aria-current="page"
+         {% elseif uri starts with '/edit/' and return_to|split('?')|first in ['/' ~ item[0], '/' ~ item[0] ~ '.php'] %}aria-current="location"{% endif %}>
         <i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span>{{ item[2] }}</span>
       </a>
     {% endif %}

@@ -139,3 +139,37 @@ sign out and sign back in. Check restricted actions, failed responses,
 light/dark contrast, mobile, keyboard, and rollback to the prior assets.
 Authenticated walkthroughs and real state-changing operations were **not**
 part of this audit.
+
+## Private UI review
+
+Use the existing PHP CLI, Twig dependencies and Node to produce a standalone
+preview from the checkout. Run from the repository root:
+
+```sh
+node helper-scripts/tests/admin-preview/build.cjs /path/to/monogram.png
+```
+
+Copy **only the printed output directory** to a new release directory under
+`/staging/mailcow-admin-ui` on Foreman. Do not copy a checkout, environment
+file, database, Docker socket or production uploads. Run `node server.cjs`
+there as an unprivileged user. It listens only on 127.0.0.1 (default 18763;
+override with `PREVIEW_PORT`). From the reviewing computer:
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:18763:127.0.0.1:18763 foreman
+```
+
+Open `http://127.0.0.1:18763/`. The Preview selector switches between
+synthetic administrator, delegated administrator, mailbox user and sign-in
+views. A stopped service is intentional. The CLI fixture renders real Twig
+screens with the same minifiers as the browser checks. Sample mailbox names
+and quotas can be changed in the current tab; use the reset button beside
+the role selector to discard that role's edits. All server writes are
+rejected. Unsupported data sets can be empty. Do not enter real credentials.
+This is a UI walkthrough, not a check of backend permissions, authentication,
+mail delivery, or service control. Keep these files outside the web root.
+
+Run `UI_MINIFIED=1 node helper-scripts/tests/admin_ui_browser.cjs` where
+Playwright, Chrome and the PHP CLI are available. Use a separate origin
+for the preview to keep the application's existing table filters and theme
+preferences separate from production.

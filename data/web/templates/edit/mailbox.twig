@@ -27,9 +27,9 @@
                   <input type="hidden" value="0" name="sogo_access">
                   <input type="hidden" value="0" name="protocol_access">
                   <div class="row mb-2">
-                    <label class="control-label col-sm-2" for="name">{{ lang.edit.full_name }}</label>
+                    <label class="control-label col-sm-2" for="mailbox-name">{{ lang.edit.full_name }}</label>
                     <div class="col-sm-10">
-                      <input type="text" class="form-control" name="name" value="{{ result.name }}">
+                      <input type="text" class="form-control" id="mailbox-name" name="name" value="{{ result.name }}">
                     </div>
                   </div>
                   <div class="row mb-4">
@@ -49,11 +49,11 @@
                     </div>
                   </div>
                   <div class="row mb-2">
-                    <label class="control-label col-sm-2" for="quota">{{ lang.edit.quota_mb }}
+                    <label class="control-label col-sm-2" for="mailbox-quota">{{ lang.edit.quota_mb }}
                       <br><span id="quotaBadge" class="badge bg-info">max. {{ (result.max_new_quota / 1048576) }} MiB</span>
                     </label>
                     <div class="col-sm-10">
-                      <input type="number" name="quota" style="width:100%" min="0" max="{{ (result.max_new_quota / 1048576) }}" value="{{ (result.quota / 1048576) }}" class="form-control">
+                      <input type="number" id="mailbox-quota" name="quota" style="width:100%" min="0" max="{{ (result.max_new_quota / 1048576) }}" value="{{ (result.quota / 1048576) }}" class="form-control">
                       <small class="text-muted">0 = ∞</small>
                     </div>
                   </div>

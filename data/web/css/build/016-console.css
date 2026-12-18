@@ -64,17 +64,46 @@ html:has(#dark-mode-theme) .mc-ui {
 .mc-ui #quarantinetable td .badge.bg-danger { color:#8e162a; background-color:#ffe0e7 !important }
 .mc-ui #quarantinetable td .badge.bg-secondary { color:var(--mc-text); background-color:var(--mc-bg) !important }
 .mc-ui #quarantinetable td .btn-info { color:var(--mc-accent); background:var(--mc-tint); border-color:var(--mc-line) }
-.mc-ui #mailbox_table tbody tr:not(.selected) > td {
+.mc-ui :is(#mail-content,#admin-content,#user-content) table.dataTable tbody tr:where(:not(.selected,.table-danger,.table-warning,.table-success)) > td:where(:not([class*="bg-"])),
+.mc-ui :is(#queuetable,#quarantinetable) tbody tr:where(:not(.selected,.table-danger,.table-warning,.table-success)) > td:where(:not([class*="bg-"])) {
   background:var(--mc-panel) !important; color:var(--mc-text) !important;
   box-shadow:none; border-color:var(--mc-line);
 }
-.mc-ui #mailbox_table tbody tr:not(.selected):hover > td { background:var(--mc-tint) !important }
+.mc-ui #mc-content table.dataTable tbody tr:has(input[name=multi_select]:checked) > td,
+.mc-ui #mc-content table.dataTable tbody tr:not(.selected):hover > td:not([class*="bg-"]) {
+  background-color:var(--mc-tint) !important;
+}
+.mc-ui table.dataTable tr:has(input[name=multi_select]:checked) > td:first-child {
+  border-inline-start:3px solid var(--mc-accent);
+}
+.mc-ui .table-lines { color:var(--mc-accent); background-color:var(--mc-tint) !important; font-size:13px; vertical-align:middle }
+.mc-ui .dataTables_info { color:var(--mc-muted); font-size:13px; font-variant-numeric:tabular-nums }
+.mc-ui .dataTables_filter input[type=search] { max-width:100%; border-radius:5px }
+.mc-ui .form-control:focus { border-color:var(--mc-accent); box-shadow:0 0 0 3px var(--mc-tint) }
+.mc-ui .mc-back { display:inline-block; margin-top:20px; font-weight:500; text-decoration:none }
+.mc-ui .mc-back:hover { text-decoration:underline }
+.mc-ui .mc-editor > .card-header { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px }
+.mc-ui .mc-editor .mc-title { font-size:20px }
+.mc-identity { color:var(--mc-muted); overflow-wrap:anywhere }
+.mc-ui .mc-editor .control-label, .mc-ui .modal-body .control-label { font-weight:500 }
+.mc-ui .btn-group .btn-dark[data-action], .mc-ui .btn-check:checked + .btn-light {
+  background:var(--mc-tint) !important; border-color:var(--mc-accent) !important; color:var(--mc-accent) !important;
+  z-index:1;
+}
+.mc-ui .mc-editor .tab-content > .tab-pane > .card { border:0; background:transparent }
+.mc-ui .mc-editor .tab-content > .tab-pane > .card > .card-body { padding-inline:0 }
+.mc-ui .mc-editor .nav-tabs + hr { display:none !important }
+.mc-ui #mailbox_table td .badge.bg-info.mb-2 { margin-bottom:2px !important }
+.mc-ui .mc-queue-tools { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:16px; padding-top:16px; border-top:1px solid var(--mc-line) }
+.mc-ui .mc-queue-tools > div { flex-wrap:wrap; row-gap:6px }
+.mc-ui .mc-queue-tools .btn-outline-danger { color:var(--mc-danger); border-color:var(--mc-line) }
+.mc-ui .mc-queue-tools .btn-outline-danger:hover { background:#bb2c41; color:white }
 .mc-ui #mailbox_table td .badge.bg-info {
   background:transparent !important; color:var(--mc-muted) !important; padding:0;
   font-weight:400; font-size:12px; font-variant-numeric:tabular-nums;
 }
-.mc-ui #mailbox_table td .btn-danger { color:var(--mc-danger); background:var(--mc-panel); border-color:var(--mc-line) }
-.mc-ui #mailbox_table td .btn-danger:hover { background:#bb2c41; color:white }
+.mc-ui .mc-content table.dataTable td .btn-danger { color:var(--mc-danger); background:var(--mc-panel); border-color:var(--mc-line) }
+.mc-ui .mc-content table.dataTable td .btn-danger:hover { background:#bb2c41; color:white }
 .mc-ui table.dataTable.dtr-inline.collapsed > tbody > tr > td.dtr-control:before {
   color:var(--mc-accent) !important; background-color:var(--mc-tint) !important;
   box-shadow:none; border:1px solid var(--mc-line); border-radius:4px;
@@ -240,5 +269,21 @@ html:has(#dark-mode-theme) .mc-ui {
   .mc-ui .card-header { padding:10px 12px }
   .mc-ui .mc-content .table-responsive { max-width:100%; overflow-x:auto !important }
   .mc-ui .dataTables_wrapper { max-width:100%; overflow-x:auto }
-  .mc-ui .responsive-tabs .card-header button { color:var(--mc-text) !important }
+  .mc-ui .responsive-tabs .card-header button[data-bs-toggle=collapse] {
+    display:flex; gap:8px; align-items:center; min-width:0; padding:6px 0; color:var(--mc-text) !important; font-weight:600;
+  }
+  .mc-ui .responsive-tabs .card-header button[data-bs-toggle=collapse]::before {
+    content:""; flex:none; width:8px; height:8px; border:solid var(--mc-muted); border-width:0 2px 2px 0;
+    transform:rotate(-45deg); margin-inline-end:4px;
+  }
+  .mc-ui .responsive-tabs .card-header button[aria-expanded=true]::before,
+  .mc-ui .responsive-tabs .card-header:has(+ .collapse.show) button[data-bs-toggle=collapse]::before { transform:rotate(45deg) }
+  .mc-ui .mc-queue-tools > div { flex:1 0 100% }
+  .mc-ui .mc-queue-tools .btn { flex:1 1 auto; min-height:36px }
+  .mc-ui table.dataTable.dtr-inline.collapsed > tbody > tr > td.dtr-control {
+    min-width:36px; padding-inline-start:36px;
+  }
+  .mc-ui table.dataTable.dtr-inline.collapsed > tbody > tr > td.dtr-control:before {
+    width:24px; height:24px; line-height:24px; margin-top:-13px; left:2px;
+  }
 }
