@@ -3,19 +3,21 @@
 {% block content %}
   <div class="card mb-4">
     <div class="card-header d-flex fs-5">
-      <span>{{ lang.queue.queue_manager }} <span class="badge bg-info table-lines"></span></span>
+      <h1 class="mc-title my-0">{{ lang.queue.queue_manager }} <span class="badge bg-info table-lines"></span></h1>
       <div class="btn-group ms-auto">
         <button class="btn btn-xs btn-secondary refresh_table" data-draw="draw_queue" data-table="queuetable">{{ lang.admin.refresh }}</button>
       </div>
     </div>
     <div class="card-body">
+      <details class="mb-3">
+      <summary>{{ lang.queue.legend|raw }}</summary>
       <p class="text-muted">{{ lang.queue.info|raw }}</p>
-      <p class="text-muted"><b>{{ lang.queue.legend|raw }}</b></p>
       <ul class="text-muted">
       <li>{{ lang.queue.deliver_mail }} | {{ lang.queue.deliver_mail_legend }}</li>
       <li>{{ lang.queue.unhold_mail }} | {{ lang.queue.unhold_mail_legend }}</li>
       <li>{{ lang.queue.hold_mail }} | {{ lang.queue.hold_mail_legend }}</li>
       </ul>
+      </details>
       <table id="queuetable" class="table table-striped dt-responsive w-100"></table>
       <div class="mass-actions-admin">
         <div class="btn-group">
@@ -53,6 +55,7 @@
 <script type='text/javascript'>
   var lang_admin = {{ lang_admin|raw }};
   var lang = {{ lang_queue|raw }};
+  document.addEventListener('DOMContentLoaded', () => requireReview('#super_delete', lang.ays));
   var lang_datatables = {{ lang_datatables|raw }};
   var csrf_token = '{{ csrf_token }}';
   var pagination_size = Math.trunc('{{ pagination_size }}');

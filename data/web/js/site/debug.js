@@ -23,9 +23,54 @@ $(document).ready(function() {
     }
   });
 
-  // Track only expanded service panels.
+  $('#services input[type=search]').on('input', function() {
+    const query = this.value.toLowerCase().trim();
+    let matches = 0;
+    $('.mc-service').each(function() {
+      this.hidden = !this.dataset.name.toLowerCase().includes(query);
+      if (!this.hidden) matches++;
+    });
+    $('#mc-no-services').prop('hidden', matches > 0);
+  });
+  $('.mc-refresh').on('click', () => window.location.reload());
+  $('#mc-filter, #recent-checks button').on('click', function() {
+    const id = this.id === 'mc-filter' ? '#tab-rspamd-history' : '#tab-watchdog-logs';
+    const tab = document.querySelector('[data-bs-target="' + id + '"]');
+    bootstrap.Tab.getOrCreateInstance(tab).show();
+    window.scrollTo(0,0);
+  });
+  // Fetch only once per overview, never from the chart polling loop.
+  $.getJSON('/api/v1/get/logs/watchdog/6').done(records => {
+    const checks = Array.isArray(records) ? records.filter(r => r && r.service && r.lvl != null) : [];
+    $('#mc-last-check').text(checks.length ? convertTimestampToLocalFormat(checks[0].time) : lang_debug.no_checks);
+    checks.forEach(check => {
+      const row = $('<li>').appendTo('#recent-checks ul');
+      $('<span>').text(check.service).appendTo(row);
+      $('<strong>').text(check.lvl + '%').addClass(Number(check.lvl) === 100 ? 'mc-running' : 'mc-stopped').appendTo(row);
+      $('<small>').text(convertTimestampToLocalFormat(check.time)).appendTo(row);
+    });
+  }).fail(() => $('#mc-last-check').text(lang_debug.unavailable));
+  $.getJSON('/api/v1/get/mailq/all').done(items => {
+    $('#mc-queue').text(Array.isArray(items)
+      ? items.length.toLocaleString() + (items.length >= 10000 ? '+' : '') : '-');
+  }).fail(() => $('#mc-queue').text(lang_debug.unavailable));
+  $.getJSON('/api/v1/get/rspamd/actions').done(actions => {
+    if (!Array.isArray(actions) || !actions.length) return;
+    const total = actions.reduce((sum, item) => sum + Number(item[1]), 0);
+    $('#mc-actions').text(total.toLocaleString());
+    const panel = $('#mc-distribution').empty();
+    actions.sort((a,b) => b[1] - a[1]).forEach(([label,count]) => {
+      const line = $('<div>').appendTo(panel);
+      $('<span>').text(label).appendTo(line);
+      $('<progress>').attr({max:total || 1, value:count,'aria-label':label}).appendTo(line);
+      $('<b>').text(Number(count).toLocaleString()).appendTo(line);
+    });
+  });
   // set default ChartJs Font Color
-  Chart.defaults.color = '#999';
+  Chart.defaults.color = () => getComputedStyle(document.body).getPropertyValue('--mc-muted').trim();
+  $('#dark-mode-toggle').on('change', function() {
+    requestAnimationFrame(() => Object.values(Chart.instances).forEach(chart => chart.update('none')));
+  });
   // create host cpu and mem charts
   createHostCpuAndMemChart();
   // check for new version
@@ -1212,7 +1257,7 @@ jQuery(function($){
   // detect element visibility changes
   function onVisible(element, callback) {
     $(document).ready(function() {
-      element_object = document.querySelector(element);
+      const element_object = document.querySelector(element);
       if (element_object === null) return;
 
       new IntersectionObserver((entries, observer) => {
@@ -1294,7 +1339,7 @@ function update_stats(timeout=5) {
       $("#host_uptime").text(formatUptime(data.uptime));
       $("#host_cpu_cores").text(data.cpu.cores);
       $("#host_cpu_usage").text(parseInt(data.cpu.usage).toString() + "%");
-      $("#host_memory_total").text((data.memory.total / (1024 ** 3)).toFixed(2).toString() + "GB");
+      $("#host_memory_total").text((data.memory.total / (1024 ** 3)).toFixed(1) + " GiB");
       $("#host_memory_usage").text(parseInt(data.memory.usage).toString() + "%");
       $("#host_architecture").text(data.architecture);
       // update cpu and mem chart
@@ -1331,6 +1376,7 @@ function update_container_stats(timeout=5){
     for (let container in containersToUpdate){
       const entry = containersToUpdate[container];
       const element = $('#' + container + 'Collapse .stats-sample');
+      if ($('#' + container + 'Collapse').closest('.mc-service').prop('hidden')) continue;
       // check if container update stats is already running
       if (containersToUpdate[container].state == "running")
         continue;
@@ -1361,7 +1407,7 @@ function update_container_stats(timeout=5){
           var time_diff = (new Date(data.read) - new Date(prev_stats.read)) / 1000;
 
           // calc disk io b/s
-          if ('io_service_bytes_recursive' in prev_stats.blkio_stats && prev_stats.blkio_stats.io_service_bytes_recursive !== null){
+          if (prev_stats.blkio_stats && data.blkio_stats && Array.isArray(prev_stats.blkio_stats.io_service_bytes_recursive) && Array.isArray(data.blkio_stats.io_service_bytes_recursive)){
             var prev_read_bytes = 0;
             var prev_write_bytes = 0;
             for (var i = 0; i < prev_stats.blkio_stats.io_service_bytes_recursive.length; i++){
@@ -1383,7 +1429,7 @@ function update_container_stats(timeout=5){
           }
 
           // calc net io b/s
-          if ('networks' in prev_stats){
+          if (prev_stats.networks && data.networks){
             var prev_recv_bytes = 0;
             var prev_sent_bytes = 0;
             for (var key in prev_stats.networks){
@@ -1525,8 +1571,8 @@ function createHostCpuAndMemChart(){
     labels: [],
     datasets: [{
       label: "CPU %",
-      backgroundColor: "rgba(41, 187, 239, 0.3)",
-      borderColor: "rgba(41, 187, 239, 0.6)",
+      backgroundColor: "rgba(55, 127, 242, 0.12)",
+      borderColor: "#377ff2",
       pointRadius: 1,
       pointHitRadius: 6,
       borderWidth: 2,
@@ -1536,6 +1582,8 @@ function createHostCpuAndMemChart(){
     }]
   };
   var optionsCpu = {
+    plugins: {legend:{display:false}},
+    maintainAspectRatio: false,
     interaction: {
       mode: 'index'
     },
@@ -1546,12 +1594,14 @@ function createHostCpuAndMemChart(){
           display: false
         },
         ticks: {
+          maxTicksLimit: 4,
           callback: function(i, index, ticks) {
              return i.toFixed(0).toString() + "%";
           }
         }
       },
       xAxis: {
+        ticks: { maxTicksLimit: 4, maxRotation: 0 },
         grid: {
           display: false
         }
@@ -1563,8 +1613,8 @@ function createHostCpuAndMemChart(){
     labels: [],
     datasets: [{
       label: "MEM %",
-      backgroundColor: "rgba(41, 187, 239, 0.3)",
-      borderColor: "rgba(41, 187, 239, 0.6)",
+      backgroundColor: "rgba(29, 167, 132, 0.12)",
+      borderColor: "#1da784",
       pointRadius: 1,
       pointHitRadius: 6,
       borderWidth: 2,
@@ -1574,6 +1624,8 @@ function createHostCpuAndMemChart(){
     }]
   };
   var optionsMem = {
+    plugins: {legend:{display:false}},
+    maintainAspectRatio: false,
     interaction: {
       mode: 'index'
     },
@@ -1584,12 +1636,14 @@ function createHostCpuAndMemChart(){
           display: false
         },
         ticks: {
+          maxTicksLimit: 4,
           callback: function(i, index, ticks) {
             return i.toFixed(0).toString() + "%";
           }
         }
       },
       xAxis: {
+        ticks: { maxTicksLimit: 4, maxRotation: 0 },
         grid: {
           display: false
         }

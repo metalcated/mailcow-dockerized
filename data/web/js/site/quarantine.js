@@ -87,6 +87,7 @@ jQuery(function($){
         {
           // placeholder, so checkbox will not block child row toggle
           title: '',
+          responsivePriority: 1,
           data: null,
           searchable: false,
           orderable: false,
@@ -95,6 +96,7 @@ jQuery(function($){
         {
           title: '',
           data: 'chkbox',
+          responsivePriority: 2,
           searchable: false,
           orderable: false,
           defaultContent: ''
@@ -114,6 +116,7 @@ jQuery(function($){
         {
           title: lang.sender,
           data: 'sender',
+          responsivePriority: 4,
           className: 'senders-mw220',
           defaultContent: '',
           render: $.fn.dataTable.render.text()
@@ -121,16 +124,19 @@ jQuery(function($){
         {
           title: lang.subj,
           data: 'subject',
+          responsivePriority: 3,
           defaultContent: ''
         },
         {
           title: lang.rspamd_result,
           data: 'rspamdaction',
+          responsivePriority: 5,
           defaultContent: ''
         },
         {
           title: lang.rcpt,
           data: 'rcpt',
+          responsivePriority: 7,
           defaultContent: '',
           render: $.fn.dataTable.render.text()
         },
@@ -167,6 +173,7 @@ jQuery(function($){
         {
           title: lang.action,
           data: 'action',
+          responsivePriority: 6,
           className: 'dt-text-right dt-sm-head-hidden',
           defaultContent: ''
         },

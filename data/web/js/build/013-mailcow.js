@@ -8,7 +8,39 @@ const DATETIME_FORMAT = {
   second: "2-digit"
 };
 
+// Keep a single pending intent; closing or pressing Escape never submits it.
+function reviewAction(target, message, callback) {
+  const dialog = document.getElementById('action-review');
+  if (dialog.open) return;
+  dialog.querySelector('h2').textContent = target.getAttribute('aria-label') || target.textContent.trim();
+  dialog.querySelector('p').textContent = message;
+  dialog.querySelector('.btn-secondary').onclick = () => dialog.close();
+  dialog.querySelector('.btn-danger').onclick = () => {
+    dialog.close();
+    if (target.isConnected && !target.disabled) callback();
+  };
+  dialog.showModal();
+}
+
+function requireReview(selector, message) {
+  document.querySelectorAll(selector).forEach(target => {
+    let approved = false;
+    target.addEventListener('click', event => {
+      if (approved) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      reviewAction(target, message, () => {
+        approved = true;
+        try { target.click(); } finally { approved = false; }
+      });
+    }, true);
+  });
+}
+
 $(document).ready(function() {
+  $('[data-review-key]').on('click', function() {
+    reviewAction(this, this.dataset.reviewKey, () => this.form.requestSubmit());
+  });
   // mailcow alert box generator
   window.mailcow_alert_box = function(message, type) {
     msg = $('<span/>').text(message).text();

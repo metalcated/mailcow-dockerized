@@ -45,7 +45,7 @@ $(document).ready(function() {
     });
   });
   $(".arrow-toggle").on('click', function(e) { e.preventDefault(); $(this).find('.arrow').toggleClass("animation"); });
-  $("#pushover_delete").click(function() { return confirm(lang.delete_ays); });
+  requireReview('#pushover_delete', lang.delete_ays);
 
 });
 jQuery(function($){
@@ -76,7 +76,7 @@ jQuery(function($){
   }
   acl_data = JSON.parse(acl);
 
-  $('.clear-last-logins').on('click', function () {if (confirm(lang.delete_ays)) {last_logins('reset');}})
+  $('.clear-last-logins').on('click', function () {reviewAction(this, lang.delete_ays, () => last_logins('reset'));});
   $(".login-history").on('click', function(e) {e.preventDefault(); last_logins('get', $(this).data('days'));$(this).addClass('active').siblings().removeClass('active');});
 
   function last_logins(action, days = 7) {

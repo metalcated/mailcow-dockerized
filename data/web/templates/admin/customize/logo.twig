@@ -1,9 +1,21 @@
-<div class="thumbnail mb-4">
-  <img class="img-thumbnail mb-4{% if dark %} bg-black{% endif %}" src="{{ logo }}" alt="mailcow logo">
-  <div class="caption">
-    <span class="badge fs-5 bg-info">{{ logo_specs.geometry.width }}x{{ logo_specs.geometry.height }} px</span>
-    <span class="badge fs-5 bg-info">{{ logo_specs.mimetype }}</span>
-    <span class="badge fs-5 bg-info">{{ logo_specs.fileSize }}</span>
+{% set dark = slot == 'main_logo_dark' %}
+{% set icon = slot == 'site_icon' %}
+{% set fallback = icon ? '/favicon.png' : '/img/cow_mailcow.svg' %}
+<div class="{{ icon ? 'col-12' : 'col-lg-6' }}">
+  <label for="{{ slot }}_input" class="form-label">{{ label }}</label>
+  <div class="brand-preview{% if dark %} brand-night{% endif %}{% if icon %} brand-icon{% endif %}">
+    <img id="{{ slot }}_preview" src="{{ source|default(dark ? logo|default(fallback) : fallback) }}"
+         data-custom="{{ source ? '1' : '0' }}" alt="{{ label }}"
+         class="{{ dark and logo and not source ? 'brand-backed' : '' }}">
   </div>
+  <input class="form-control mt-2" id="{{ slot }}_input" type="file" name="{{ slot }}"
+         accept="{{ icon ? 'image/png' : 'image/gif,image/jpeg,image/pjpeg,image/x-png,image/png,image/svg+xml' }}">
+  {% if specs %}
+    <small>{{ specs.geometry.width }}x{{ specs.geometry.height }} px / {{ specs.mimetype }} / {{ specs.fileSize }}</small>
+  {% endif %}
+  {% if dark %}<small id="logo-fallback" {{ source or not logo ? 'hidden' : '' }}>{{ lang.admin.logo_fallback }}</small>{% endif %}
+  {% if source %}
+    <button type="submit" name="reset_brand" value="{{ slot }}" class="btn btn-link btn-sm admin-ays-dialog" aria-label="{{ lang.admin.reset_default }}: {{ label }}">{{ lang.admin.reset_default }}</button>
+  {% endif %}
 </div>
 

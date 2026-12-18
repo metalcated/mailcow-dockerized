@@ -18,9 +18,9 @@
             <a href="#" class="btn btn-sm btn-xs-lg btn-secondary" data-cid="{{ key_info.cid }}" data-subject="{{ key_info.subject|base64_encode }}" data-bs-toggle="modal" data-bs-target="#fido2ChangeFn">
               <i class="bi bi-pencil-fill"></i> {{ lang.fido2.rename }}
             </a>
-            <a href="#" onClick='return confirm("{{ lang.admin.ays }}")?$(this).closest("form").submit():"";' class="btn btn-sm btn-xs-lg btn-danger">
+            <button type="button" data-review-key="{{ lang.admin.ays }}" aria-label="{{ lang.admin.remove }}: {{ key_info.fn|default(key_info.subject) }}" class="btn btn-sm btn-xs-lg btn-danger">
               <i class="bi bi-trash"></i> {{ lang.admin.remove }}
-            </a>
+            </button>
           </div>
         </form>
       </td>

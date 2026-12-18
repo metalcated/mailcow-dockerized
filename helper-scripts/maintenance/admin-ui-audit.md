@@ -4,6 +4,41 @@ Baseline: `legacy` at `0219176dd`, 17 December 2026. This is a review, not a
 deployment. The Docker API reconnect merge changed no files under `data/web`.
 Source references below are relative to that directory at the baseline.
 
+## Implementation and checks
+
+The findings below describe the **original** interface. The UI branch fixes the
+shared restart dialog, retries failed stats requests, and uses a common brand
+template for login, recovery and the signed-in header. The new overview stays at
+`/debug`. Service state, queue, Rspamd totals and recent Watchdog checks are
+snapshots at page load. CPU, memory and expanded service charts poll separately.
+Refresh the overview for new snapshot data. Log tables remain on demand.
+
+Under **System settings > Options > Customize**, Normal and Inverted for dark
+mode are still independent. Without a dark variant a custom normal logo is
+shown on a white backing. Reset affects only the selected slot. The optional
+browser icon is a square PNG (up to 256 px and 128 KiB) stored as `SITE_ICON`
+alongside the existing Redis logo keys. No site-specific artwork is bundled.
+No change to the sign-in endpoints, mail services or SQL schema is required.
+
+From the repo root, using PHP CLI with the bundled web dependencies, Imagick for
+the branding test, and Node with Playwright and Chrome already available:
+
+```sh
+php helper-scripts/tests/admin_ui_branding.php
+node helper-scripts/tests/admin_ui_browser.cjs
+UI_MINIFIED=1 node helper-scripts/tests/admin_ui_browser.cjs
+```
+
+The browser suite renders Twig with sample accounts and intercepts HTTP. It
+checks role-specific navigation, responsive layouts, logo fallback and reset,
+key removal review, restart targeting, poll recovery, mailbox edit and return,
+and quarantine detail selection. The branding test uses an in-memory Redis
+stand-in. These checks do not sign in, persist changes or restart services.
+Before rollout, validate real logins, permissions, sign-out, uploads and
+mail workflows with approved test accounts on an isolated deployment. Retain
+the previous revision and branding values for rollback; the prior code ignores
+the optional icon. Keep the live checkout on its approved release until review.
+
 ## Fix before reskinning
 
 ### 1. Canceling a restart does not discard the old target
