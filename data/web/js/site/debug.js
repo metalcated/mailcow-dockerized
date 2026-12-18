@@ -1062,15 +1062,15 @@ jQuery(function($){
       }).map(function(key) {
         var sym = item.symbols[key];
         if (sym.score < 0) {
-          sym.score_formatted = '(<span class="text-success"><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span class="text-success"><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
         else if (sym.score === 0) {
-          sym.score_formatted = '(<span><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
         else {
-          sym.score_formatted = '(<span class="text-danger"><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span class="text-danger"><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
-        var str = '<strong>' + key + '</strong> ' + sym.score_formatted;
+        var str = '<strong>' + escapeHtml(key) + '</strong> ' + sym.score_formatted;
         if (sym.options) {
           str += ' [' + escapeHtml(sym.options.join(", ")) + "]";
         }
@@ -1094,7 +1094,7 @@ jQuery(function($){
       } else if (item.action === 'spam' || item.action === 'reject') {
         item.action = "<div class='badge fs-6 bg-danger'>" + item.action + "</div>";
       } else {
-        item.action = "<div class='badge fs-6 bg-info'>" + item.action + "</div>";
+        item.action = "<div class='badge fs-6 bg-info'>" + escapeHtml(item.action) + "</div>";
       }
       var score_content;
       if (item.score < item.required_score) {
@@ -1106,9 +1106,8 @@ jQuery(function($){
         "sortBy": item.score,
         "value": score_content
       };
-      if (item.user == null) {
-        item.user = "none";
-      }
+      item.user = escapeHtml(item.user == null ? 'none' : item.user);
+      if (item.ip != null) item.ip = escapeHtml(item.ip);
     });
     } else if (table == 'autodiscover_log') {
       $.each(data, function (i, item) {
@@ -1135,7 +1134,9 @@ jQuery(function($){
       });
     } else if (table == 'watchdog') {
       $.each(data, function (i, item) {
+        if (item.service != null) item.service = escapeHtml(item.service);
         if (item.message == null) {
+          ['lvl','hpnow','hptotal','hpdiff'].forEach(key => { item[key] = Number(item[key]); });
           item.message = 'Health level: ' + item.lvl + '% (' + item.hpnow + '/' + item.hptotal + ')';
           if (item.hpdiff < 0) {
             item.trend = '<span class="badge fs-6 bg-danger"><i class="bi bi-caret-down-fill"></i> ' + item.hpdiff + '</span>';
@@ -1150,6 +1151,7 @@ jQuery(function($){
         else {
           item.trend = '';
           item.service = '';
+          item.message = escapeHtml(item.message);
         }
       });
     } else if (table == 'mailcow_ui') {
@@ -1158,27 +1160,32 @@ jQuery(function($){
         item.user = escapeHtml(item.user);
         item.call = escapeHtml(item.call);
         if (item.msg) item.msg = escapeHtml(item.msg);
-        item.task = '<code>' + item.task + '</code>';
-        item.type = '<span class="badge fs-6 bg-' + item.type + '">' + item.type + '</span>';
+        item.task = '<code>' + escapeHtml(item.task) + '</code>';
+        const level = ['info','warning','danger','success'].includes(item.type) ? item.type : 'secondary';
+        item.type = '<span class="badge fs-6 bg-' + level + '">' + escapeHtml(item.type) + '</span>';
       });
     } else if (table == 'sasl_log_table') {
       $.each(data, function (i, item) {
         if (item === null) { return true; }
         item.username = escapeHtml(item.username);
         item.real_rip = escapeHtml(item.real_rip);
-        item.service = '<div class="badge fs-6 bg-secondary">' + item.service.toUpperCase() + '</div>';
+        item.service = '<div class="badge fs-6 bg-secondary">' + escapeHtml(item.service.toUpperCase()) + '</div>';
       });
     } else if (table == 'general_syslog') {
       $.each(data, function (i, item) {
         if (item === null) { return true; }
-        if (item.message.match("^base64,")) {
+        let message = String(item.message || '');
+        if (message.startsWith('base64,')) {
+          message = message.slice(7);
           try {
-            item.message = atob(item.message.slice(7)).replace(/\\n/g, "<br />");
-          } catch(e) {
-            item.message = item.message.slice(7);
-          }
+            message = new TextDecoder().decode(Uint8Array.from(atob(message), c => c.charCodeAt(0)));
+          } catch (_) { /* Show undecodable records as plain text. */ }
+        }
+        if (message.length > 180 || message.includes('\n')) {
+          item.message = '<details class="mc-log-message"><summary>' + escapeHtml(message.split('\n')[0].slice(0, 100)) +
+            '...</summary>' + escapeHtml(message) + '</details>';
         } else {
-          item.message = escapeHtml(item.message);
+          item.message = escapeHtml(message);
         }
         item.call = escapeHtml(item.call);
         var danger_class = ["emerg", "alert", "crit", "err"];
@@ -1190,6 +1197,8 @@ jQuery(function($){
           item.priority = '<span class="badge fs-6 bg-warning">' + item.priority + '</span>';
         } else if (jQuery.inArray(item.priority, info_class) !== -1) {
           item.priority = '<span class="badge fs-6 bg-info">' + item.priority + '</span>';
+        } else {
+          item.priority = escapeHtml(item.priority || '-');
         }
       });
     } else if (table == 'apilog') {
@@ -1689,7 +1698,9 @@ function check_update(current_version, github_repo_url){
       } else {
         // update available
         $("#mailcow_update").removeClass("text-danger text-success").addClass("text-warning");
-        $("#mailcow_update").html(lang_debug.update_available + ` <a href="#" id="mailcow_update_changelog">`+latest_data.tag_name+`</a>`);
+        $("#mailcow_update").text(lang_debug.update_available + ' ').append(
+          $('<a>', {href:'#',id:'mailcow_update_changelog'}).text(latest_data.tag_name)
+        );
         $("#mailcow_update_changelog").click(function(){
           if (mailcow_cc_role !== "admin" && mailcow_cc_role !== "domainadmin")
             return;
@@ -1714,21 +1725,19 @@ function check_update(current_version, github_repo_url){
 function showVersionModal(title, version){
   $.ajax({
     type: 'GET',
-    url: 'https://api.github.com/repos/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tags/' + version,
+    url: 'https://api.github.com/repos/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tags/' + encodeURIComponent(version),
     dataType: 'json',
     success: function (data) {
-      var md = window.markdownit();
-      var result = md.render(data.body);
-      result = parseGithubMarkdownLinks(result);
-
-      $('#showVersionModal').find(".modal-title").html(title);
-      $('#showVersionModal').find(".modal-body").html(`
-        <h3>` + data.name + `</h3>
-        <span class="mt-4">` + result + `</span>
-        <span><b>Github Link:</b>
-          <a target="_blank" href="https://github.com/` + mailcow_info.project_owner + `/` + mailcow_info.project_repo + `/releases/tag/` + version + `">` + version + `</a>
-        </span>
-      `);
+      const md = window.markdownit({html:false});
+      const notes = $('<div class="mt-4">').html(parseGithubMarkdownLinks(md.render(data.body || '')));
+      notes.find('a').attr('rel', 'noopener noreferrer');
+      const link = new URL('https://github.com/');
+      link.pathname = '/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tag/' + encodeURIComponent(version);
+      $('#showVersionModal .modal-title').text(title);
+      $('#showVersionModal .modal-body').empty().append(
+        $('<h3>').text(data.name), notes, $('<b>').text('GitHub: '),
+        $('<a>', {href:link.href, target:'_blank', rel:'noopener noreferrer'}).text(version)
+      );
 
       new bootstrap.Modal(document.getElementById("showVersionModal"), {
         backdrop: 'static',

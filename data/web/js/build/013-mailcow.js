@@ -43,15 +43,35 @@ $(document).ready(function() {
   });
   // mailcow alert box generator
   window.mailcow_alert_box = function(message, type) {
-    msg = $('<span/>').text(message).text();
-    if (type == 'danger' || type == 'info') {
-      auto_hide = 0;
-      $('#' + localStorage.getItem("add_modal")).modal('show');
-      localStorage.removeItem("add_modal");
-    } else {
-      auto_hide = 5000;
+    const level = ['success', 'danger', 'warning', 'info'].includes(type) ? type : 'info';
+    if (level === 'danger' || level === 'info') {
+      try {
+        const modal = document.getElementById(sessionStorage.getItem('add_modal'));
+        sessionStorage.removeItem('add_modal');
+        if (modal && modal.matches('.modal') && modal.querySelector('[data-action="add_item"]')) {
+          $(modal).modal('show');
+        }
+      } catch (_) { /* Storage may be unavailable. Still show the notice. */ }
     }
-    $.notify({message: msg},{z_index: 20000, delay: auto_hide, type: type,placement: {from: "bottom",align: "right"},animate: {enter: 'animated fadeInUp',exit: 'animated fadeOutDown'}});
+    let stack = document.querySelector('body > .mc-notices');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'mc-notices';
+      document.body.append(stack);
+    }
+    const notice = document.createElement('div');
+    notice.className = 'mc-notice mc-notice-' + level;
+    notice.setAttribute('role', level === 'danger' ? 'alert' : 'status');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn-close';
+    close.setAttribute('aria-label', lang_footer.dismiss);
+    close.addEventListener('click', () => notice.remove());
+    const content = document.createElement('span');
+    content.textContent = message;
+    notice.append(content, close);
+    stack.append(notice);
+    if (level === 'success') setTimeout(() => notice.remove(), 6000);
   }
 
   $(".generate_password").click(async function( event ) {   
@@ -72,7 +92,7 @@ $(document).ready(function() {
       var random_passwd = GPW.pronounceable(random_passwd_length)
     }
     $(this).closest("form").find('[data-pwgen-field]').attr('type', 'text');
-    $(this).closest("form").find('[data-pwgen-field]').val(random_passwd);
+    $(this).closest("form").find('[data-pwgen-field]').val(random_passwd).trigger('input');
   });
   function str_rot13(str) {
     return (str + '').replace(/[a-z]/gi, function(s){
@@ -101,7 +121,11 @@ $(document).ready(function() {
   }
 
   // form cache
-  $('[data-cached-form="true"]').formcache({key: $(this).data('id')});
+  // A generated password can change input type. Only cache non-text choices.
+  $.fn.formcache.setDefaults({controls: ['select', 'input[type=checkbox]', 'input[type=radio]']});
+  $('[data-cached-form="true"][data-id]').each(function() {
+    $(this).formcache({key: this.dataset.id});
+  });
 
   //  tooltips
   $(function () {

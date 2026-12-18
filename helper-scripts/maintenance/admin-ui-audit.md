@@ -1,7 +1,7 @@
-# Mailcow administration UI: first pass
+# Mailcow administration UI: rollout and review
 
-Baseline: `legacy` at `0219176dd`, 17 December 2026. This is a review, not a
-deployment. The Docker API reconnect merge changed no files under `data/web`.
+Baseline: `legacy` at `0219176dd`, 17 December 2026.
+The Docker API reconnect merge changed no files under `data/web`.
 Source references below are relative to that directory at the baseline.
 
 ## Implementation and checks
@@ -19,6 +19,35 @@ shown on a white backing. Reset affects only the selected slot. The optional
 browser icon is a square PNG (up to 256 px and 128 KiB) stored as `SITE_ICON`
 alongside the existing Redis logo keys. No site-specific artwork is bundled.
 No change to the sign-in endpoints, mail services or SQL schema is required.
+
+### Management and security checks
+
+- The existing PHP routes, ACLs and CSRF-protected actions remain authoritative.
+  Test all three roles. The editor distinguishes immediate actions from saved
+  fields. Check invalid inputs, password visibility, closing and reopening,
+  and returning to the list. Retry a delete after cancelling on a different
+  row; verify the selection before confirming. Use disposable data only.
+- Drafts now retain only selects, checkboxes and radio buttons. The change
+  does not erase previous browser data. A failed add can remember a modal
+  ID only in the current tab. Notifications and decoded logs display text.
+- Check DKIM, API settings, spam maps and routing via keyboard. The added
+  filters apply to the loaded rows. Check global search, refresh and reset.
+  Quarantine actions are hidden until the current detail request succeeds.
+  Test successive rows, failed loading, and attachment ACLs.
+- Use a separate Twig cache under `templates/cache/console-v1`. Verify the
+  web worker can write the parent directory. Keep legacy cached templates,
+  live mail configuration and Redis branding in place. Verify that anonymous
+  requests to management pages still redirect and that login, JS, CSS and
+  SOGo load. On this baseline a Git switch back to `legacy` reverts the UI;
+  check the routes again. Do not revert the VM or mailbox data for a UI issue.
+
+The December rehearsal used isolated PHP-FPM 8.5.14, Nginx 1.30.9, MariaDB
+10.11 and Redis 7.4 with generated identities and no production mounts. It
+covered sign-in/sign-out in all roles, editing and reverting a test mailbox,
+input validation, settings and a PNG icon upload. The legacy UI was then
+loaded against the same test database and Redis. Docker service responses
+were simulated, so this does not validate live service charts, SMTP, IMAP,
+webmail delivery, real quarantined messages or live sign-in.
 
 From the repo root, using PHP CLI with the bundled web dependencies, Imagick for
 the branding test, and Node with Playwright and Chrome already available:

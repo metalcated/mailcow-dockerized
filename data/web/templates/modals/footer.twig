@@ -310,12 +310,12 @@
   </div>
 </div>
 {% endif %}
-<div id="ConfirmDeleteModal" class="modal fade" role="dialog">
+<div id="ConfirmDeleteModal" class="modal fade" role="dialog" tabindex="-1" aria-labelledby="mc-delete-title" aria-describedby="DeleteText ItemsToDelete">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 class="modal-title">{{ lang.footer.confirm_delete }}</h3>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <h3 class="modal-title" id="mc-delete-title">{{ lang.footer.confirm_delete }}</h3>
+        <button type="button" class="btn-close" aria-label="{{ lang.footer.dismiss }}" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
         <p id="DeleteText">{{ lang.footer.delete_these_items }}</p>

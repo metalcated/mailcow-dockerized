@@ -69,6 +69,10 @@ if (getenv('MC_UI_PREVIEW') === '1') {
   if ($role === 'user') $data['mailcow_cc_username'] = 'sales@example.org';
   if ($role === 'domainadmin') $data['mailcow_cc_username'] = 'manager';
 }
+if ($page === 'quarantine') {
+  $data['acl'] = ['quarantine'=>1, 'quarantine_attachments'=>1];
+  $data['acl_json'] = json_encode($data['acl']);
+}
 if ($page === 'edit') {
   $data['acl'] = ['pushover'=>1];
   $data['mailbox'] = 'billing@example.org';

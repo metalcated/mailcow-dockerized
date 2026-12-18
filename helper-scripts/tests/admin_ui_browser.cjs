@@ -129,14 +129,16 @@ async function testRowConfirmation(p) {
     writes.push([req.method(),Object.fromEntries(new URLSearchParams(req.postData()))]);
     await route.fulfill({json:[]});
   });
-  for (const recipient of ['accounts','billing']) {
+  for (const [i,recipient] of ['accounts','accounts','accounts','billing'].entries()) {
     const remove = p.locator('#mailbox_table [data-id="single-mailbox"][data-item="'+recipient+'%40example.org"]');
     await remove.click();
     await p.waitForSelector('#ConfirmDeleteModal.show');
+    await p.waitForFunction(()=>document.activeElement.closest('#ConfirmDeleteModal') !== null);
     assert.equal(await p.innerText('#ItemsToDelete'),recipient+'@example.org');
     assert.deepEqual(writes,[]);
     if (recipient==='accounts') {
-      await p.click('#isCanceled');
+      if (i === 2) await p.keyboard.press('Escape');
+      else await p.click(i === 0 ? '#isCanceled' : '#ConfirmDeleteModal .btn-close');
       await p.waitForSelector('#ConfirmDeleteModal',{state:'hidden'});
     }
   }
@@ -184,6 +186,15 @@ async function test(browser) {
   await page.waitForSelector('#tab-rspamd-history.active');
   assert.ok(await page.isVisible('#tab-logs #tab-rspamd-history'));
   await page.click('#nav-tab-dovecot-logs');
+  await page.selectOption('#dovecot_log_filter select.mc-log-filter',{label:'err'});
+  assert.equal(await page.locator('#dovecot_log tbody tr').count(),1);
+  await page.click('#dovecot_log details > summary');
+  assert.match(await page.innerText('#dovecot_log tbody'),/<details> Retrying/);
+  await page.selectOption('#dovecot_log_filter select.mc-log-filter','');
+  assert.equal(await page.locator('#dovecot_log tbody tr').count(),2);
+  await page.evaluate(()=>mailcow_alert_box('Saved <billing>','warning'));
+  assert.equal(await page.innerText('.mc-notice-warning span'),'Saved <billing>');
+  await page.click('.mc-notice .btn-close');
   await page.reload();
   await page.waitForSelector('#tab-logs.active #tab-dovecot-logs.active');
   await page.click('[data-bs-target="#tab-containers"]');
@@ -275,7 +286,21 @@ async function test(browser) {
         for (let i=0;i<2;i++) {
           await p.locator('[data-bs-target="#addMailboxModal"]:visible').first().click();
           await p.waitForSelector('#addMailboxModal.show');
-          await p.click('#addMailboxModal .btn-close');
+          const password = p.locator('#addMailboxModal input[name=password]');
+          assert.equal(await password.getAttribute('type'),'password');
+          if (!i) {
+            await p.click('#addMailboxModal button[data-action=add_item]');
+            await p.waitForSelector('#addMailboxModal .mc-error');
+            await p.locator('#addMailboxModal .mc-reveal').first().click();
+            assert.equal(await password.getAttribute('type'),'text');
+            await password.fill('fixture input');
+            assert.equal(await password.evaluate(el=>el.nextElementSibling.classList.contains('haveibeenpwned')),true);
+            assert.equal(await p.evaluate(()=>Array.from(document.querySelectorAll('[data-cached-form=true]')).every(form=>{
+              const cache=$(form).data('formcache');
+              return !cache || !cache.$controls.is('[data-pwgen-field],input[type=password],input[type=hidden]');
+            })),true);
+          }
+          await p.click(i ? '#addMailboxModal .btn-close' : '#addMailboxModal .mc-return');
           await p.waitForSelector('#addMailboxModal',{state:'hidden'});
         }
         for (let i=0;i<2;i++) {
@@ -335,15 +360,28 @@ async function test(browser) {
     }
     if (view === 'quarantine') {
       await p.waitForSelector('#quarantinetable tbody td.dtr-control');
+      const choice = '#quarantinetable_filter select.mc-log-filter';
+      await p.selectOption(choice,{index:1});
+      assert.ok(await p.locator('#quarantinetable tbody tr').count()<3);
+      await p.selectOption(choice,'');
       for (const id of [30,29]) {
         const row = p.locator('#quarantinetable tbody tr').filter({has:p.locator('[data-id="qitems"][value="'+id+'"]')});
         assert.match(await row.innerText(),/Daily offer|Product newsletter/);
         await row.locator('td.dtr-control').click();
         await p.click('.show_qid_info[data-item="'+id+'"]:visible');
         await p.waitForFunction(n=>document.getElementById('qid_detail_subj').textContent==='Sample message '+n,id);
+        await p.waitForSelector('#qidDetailModal [data-acl="1"].dropup:visible');
+        assert.equal(await p.locator('#quick_download_link').getAttribute('href'),'/inc/ajax/qitem_details.php?id='+id+'&eml');
+        assert.equal(await p.evaluate(()=>String($('#quick_delete_link').data('item'))),String(id));
         await p.click('#qidDetailModal .btn-close');
         await p.waitForSelector('#qidDetailModal',{state:'hidden'});
       }
+      await p.route('**/inc/ajax/qitem_details.php?*',route=>route.fulfill({json:{error:'Unavailable'}}));
+      await p.click('.show_qid_info:visible');
+      await p.waitForSelector('#qid_error:visible');
+      assert.equal(await p.textContent('#qid_detail_subj'),'');
+      assert.equal(await p.locator('#qidDetailModal .dropup:visible').count(),0);
+      await p.click('#qidDetailModal .btn-close');
     }
     if (view === 'queue') {
       await p.waitForSelector('#queuetable tbody [name="multi_select"]:visible');

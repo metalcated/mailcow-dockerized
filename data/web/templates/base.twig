@@ -178,7 +178,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
     // TFA, CSRF, Alerts in footer.inc.php
     // Other general functions in mailcow.js
     {% for alert_type, alert_msg in alerts %}
-    mailcow_alert_box('{{ alert_msg|raw|e("js") }}', '{{ alert_type }}');
+    mailcow_alert_box('{{ alert_msg|e("js") }}', '{{ alert_type|e("js") }}');
     {% endfor %}
 
     // Confirm TFA modal
@@ -354,7 +354,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
     if (typeof err.message === 'undefined') {
       mailcow_alert_box(lang_fido2.fido2_validation_failed, "danger");
     } else {
-      mailcow_alert_box(lang_fido2.fido2_validation_failed + ":<br><i>" + err.message + "</i>", "danger");
+      mailcow_alert_box(lang_fido2.fido2_validation_failed + ": " + err.message, "danger");
     }
   });
   });

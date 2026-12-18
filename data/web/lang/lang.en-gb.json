@@ -742,6 +742,15 @@
         "start_fido2_validation": "Start FIDO2 validation"
     },
     "footer": {
+        "show_password": "Show password",
+        "hide_password": "Hide password",
+        "dismiss": "Dismiss",
+        "check_field": "Check this value.",
+        "all_values": "All",
+        "immediate_settings": "Applies immediately",
+        "account_details": "Account details",
+        "account_access": "Account access",
+        "item_error": "Unable to load the quarantine message. Close and reopen to retry.",
         "confirm_action": "Confirm",
         "cancel": "Cancel",
         "confirm_delete": "Confirm deletion",

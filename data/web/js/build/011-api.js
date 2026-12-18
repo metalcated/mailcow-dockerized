@@ -317,8 +317,10 @@ $(document).ready(function() {
             }
           }
           else {
-            var add_modal = $('.modal.in').attr('id');
-            localStorage.setItem("add_modal", add_modal);
+            const modal = document.querySelector('.modal.show[id]');
+            if (modal) {
+              try { sessionStorage.setItem('add_modal', modal.id); } catch (_) {}
+            }
           }
         }
         if (api_reload_window === true) {
@@ -329,6 +331,7 @@ $(document).ready(function() {
   });
 
   // General API delete actions
+  const deletePrompt = $('#DeleteText').text();
   $(document).on('click', "[data-action='delete_selected']", function(e) {
     e.preventDefault();
     var id = $(this).data('id');
@@ -342,22 +345,17 @@ $(document).ready(function() {
       multi_data[id].push($(this).data('item'));
     }
 
-    if (typeof $(this).data('text') !== 'undefined') {
-      $("#DeleteText").empty();
-      $("#DeleteText").text($(this).data('text'));
-    }
-    if (typeof multi_data[id] == "undefined" || multi_data[id] == "") return;
-    data_array = multi_data[id];
-    api_url = $(this).data('api-url');
-    $(document).on('show.bs.modal', '#ConfirmDeleteModal', function() {
-      $("#ItemsToDelete").empty();
-      for (var i in data_array) {
-        data_array[i] = decodeURIComponent(data_array[i]);
-        $("#ItemsToDelete").append("<li>" + escapeHtml(data_array[i]) + "</li>");
-      }
-    })
-    $('#ConfirmDeleteModal').modal('show')
-      .one('click', '#IsConfirmed', function(e) {
+    const selected = multi_data[id];
+    if (!selected || !selected.length) return;
+    const data_array = selected.map(item => decodeURIComponent(item));
+    const api_url = $(this).data('api-url');
+    const dialog = $('#ConfirmDeleteModal');
+    $('#DeleteText').text($(this).data('text') || deletePrompt);
+    const list = $('#ItemsToDelete').empty();
+    data_array.forEach(item => $('<li>').text(item).appendTo(list));
+    // Cancel, backdrop, Escape and close all discard this exact selection.
+    dialog.off('.mcDelete').one('hidden.bs.modal.mcDelete', () => dialog.off('.mcDelete'))
+      .one('click.mcDelete', '#IsConfirmed', function(e) {
         if (is_active($('#IsConfirmed'))) { return false; }
         $.ajax({
           type: "POST",
@@ -374,11 +372,8 @@ $(document).ready(function() {
           }
         });
       })
-      .one('click', '#isCanceled', function(e) {
-        // Remove event handler to allow to close modal and restart dialog without multiple submits
-        $('#ConfirmDeleteModal').off();
-        $('#ConfirmDeleteModal').modal('hide');
-      });
+      .one('click.mcDelete', '#isCanceled', () => dialog.modal('hide'));
+    dialog.modal('show');
   });
 
   // toggle jquery datatables child rows

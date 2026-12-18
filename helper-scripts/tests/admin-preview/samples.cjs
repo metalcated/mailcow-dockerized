@@ -61,6 +61,10 @@ function sample(url) {
     header_from:'news@example.net',env_from:'news@example.net',text_plain:'Preview text',text_html:'',recipients:[]};
   if (key.startsWith('/api/v1/get/last-login/')) return {ui:{time:null},sasl:[]};
   if (key.startsWith('/api/v1/get/logs/watchdog')) return [{time:1797523520,service:'DNS',lvl:100,hpnow:5,hptotal:5,hpdiff:0}];
+  if (key === '/api/v1/get/logs/dovecot') return [
+    {time:1797523520,priority:'info',message:'User signed out'},
+    {time:1797523420,priority:'err',message:'base64,' + Buffer.from('Sync delayed\n<details> Retrying').toString('base64')}
+  ];
 
   if (key === '/api/v1/get/mailbox/datatables') return table(url.searchParams,mailboxes);
   if (key === '/api/v1/get/domain/datatables') return table(url.searchParams,domains);

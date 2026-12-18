@@ -1,0 +1,71 @@
+/* Shared editor, settings and review surfaces. */
+.mc-ui .mc-form { min-width:0 }
+.mc-ui .mc-form .control-label { padding-top:7px; color:var(--mc-text); overflow-wrap:anywhere }
+.mc-ui .mc-form .row:has(> .control-label) { margin-bottom:14px !important }
+.mc-ui .mc-form :is(.form-control,.form-select) { scroll-margin-top:calc(var(--mc-top) + 16px) }
+.mc-ui .mc-fieldset, .mc-ui .modal .mc-fieldset {
+  font-size:15px; font-weight:650; color:var(--mc-text); margin:24px 0 14px; padding:0 0 10px; border-bottom:1px solid var(--mc-line);
+}
+.mc-ui .mc-fieldset:first-of-type { margin-top:0 }
+.mc-ui .mc-required::after { content:" *"; color:var(--mc-danger) }
+.mc-ui .mc-form [aria-invalid=true] { border-color:var(--mc-danger) !important }
+.mc-ui .mc-error { margin-top:5px; color:var(--mc-danger); font-size:13px }
+.mc-ui .mc-form :has(> .mc-reveal) { position:relative }
+.mc-ui .mc-reveal {
+  position:absolute; inset-inline-end:2px; top:2px; height:32px; width:34px; border:0; border-radius:5px;
+  background:transparent; color:var(--mc-muted); display:grid; place-items:center; font-size:16px;
+}
+.mc-ui .row > :has(> .mc-reveal) > .mc-reveal { inset-inline-end:calc(var(--bs-gutter-x, 1.5rem) * .5 + 2px) }
+.mc-ui .mc-reveal:hover { background:var(--mc-hover); color:var(--mc-text) }
+.mc-ui .mc-reveal + .form-control { padding-inline-end:40px; min-height:36px }
+.mc-ui .mc-return { margin-inline-start:8px }
+.mc-ui .mc-save, .mc-ui .mc-return { min-height:36px; min-width:90px; vertical-align:middle }
+.mc-ui .modal-header { padding:16px 20px; background:var(--mc-bg) }
+.mc-ui .modal-title { font-size:18px; line-height:1.35; font-weight:650; overflow-wrap:anywhere }
+.mc-ui .modal-body { padding:20px; overflow-wrap:anywhere }
+.mc-ui .modal-body h4 { font-size:15px; font-weight:600; color:var(--mc-text) }
+.mc-ui .modal-content { max-height:calc(100dvh - 3.5rem) }
+.mc-ui .modal-body { overflow:auto; overscroll-behavior:contain }
+.mc-ui .modal .btn-close, .mc-ui .mc-notice .btn-close { opacity:.8 }
+html:has(#dark-mode-theme) .mc-ui :is(.modal,.mc-notice) .btn-close { filter:brightness(0) invert(1) }
+.mc-ui .alert { color:var(--mc-text); background:var(--mc-bg); border:1px solid var(--mc-line); border-inline-start:4px solid var(--mc-accent); border-radius:6px }
+.mc-ui .alert a { color:var(--mc-accent) }
+.mc-ui .alert-warning { border-inline-start-color:var(--mc-warning) }
+.mc-ui .alert-danger { border-inline-start-color:var(--mc-danger) }
+.mc-ui .alert-success { border-inline-start-color:var(--mc-ok) }
+.mc-ui .mc-notices {
+  display:grid; gap:10px; position:fixed; right:16px; bottom:16px; width:min(400px,calc(100% - 32px));
+  max-height:50dvh; overflow:auto; z-index:20000; box-shadow:0 6px 18px #10182821; border-radius:7px;
+}
+.mc-ui .mc-notice {
+  display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:14px 16px;
+  border:1px solid var(--mc-edge); border-inline-start:4px solid var(--mc-accent); border-radius:7px;
+  color:var(--mc-text); background:var(--mc-panel); overflow-wrap:anywhere; white-space:pre-wrap;
+}
+.mc-ui .mc-notice-danger { border-inline-start-color:var(--mc-danger) }
+.mc-ui .mc-notice-warning { border-inline-start-color:var(--mc-warning) }
+.mc-ui .mc-notice-success { border-inline-start-color:var(--mc-ok) }
+.mc-ui .mc-notice .btn-close { flex-shrink:0 }
+.mc-ui .mc-disclosure, .mc-ui #admin-content legend[role=button] {
+  float:none; clear:both; margin:14px 0 !important; padding:12px 14px; border:1px solid var(--mc-line);
+  background:var(--mc-bg); color:var(--mc-text); border-radius:6px; font-size:14px;
+}
+.mc-ui .mc-disclosure > summary, .mc-ui #admin-content legend[role=button] { font-weight:600; cursor:pointer }
+.mc-ui .mc-disclosure > summary::marker { color:var(--mc-accent) }
+.mc-ui .mc-disclosure[open] > summary { border-bottom:1px solid var(--mc-line); padding-bottom:10px; margin-bottom:14px }
+.mc-ui .mc-disclosure > summary:hover, .mc-ui #admin-content legend[role=button]:hover { color:var(--mc-accent) }
+.mc-ui #admin-content .mc-form > .mb-2 > label:first-child { margin-bottom:5px; font-weight:500 }
+.mc-ui #admin-content .mc-disclosure .row > div { max-width:44rem; width:100% }
+.mc-ui #qidDetailModal :is(pre,.mail-address-item) { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--mc-text) }
+.mc-ui #qidDetailModal pre { max-height:40vh; font-size:13px }
+.mc-ui #qidDetailModal .dropup[hidden] { display:none !important }
+.mc-ui .mc-log-message { max-width:65ch; overflow-wrap:anywhere; white-space:pre-wrap }
+.mc-ui details.mc-log-message > summary { cursor:pointer; white-space:normal; color:var(--mc-accent) }
+.mc-ui .mc-log-message[open] > summary { margin-bottom:8px }
+.mc-ui .mc-log-filter { width:auto; max-width:100%; min-width:105px }
+@media (max-width:575.98px) {
+  .mc-ui .modal-body, .mc-ui .modal-header { padding:14px }
+  .mc-ui .mc-form .control-label { margin-bottom:6px; padding-top:0 }
+  .mc-ui .mc-save, .mc-ui .mc-return { width:100%; margin:6px 0 0; min-height:40px }
+  .mc-ui .mc-log-filter { width:100% }
+}
