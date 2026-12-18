@@ -3,12 +3,15 @@
 import os
 import unittest
 from test_phpfpm_legacy_update import ROOT, compose, run
+from test_redis_legacy_update import IMAGE as REDIS
+from test_december_final import start
 
 BASELINE = "cb14bf54"
 BUNDLE_IMAGE = "ghcr.io/mailcow/dockerapi:2.17@sha256:8dde2c7c365b37260e93e4e150428245ab6f20d36519abb5ba362b20b268a9cd"
 IMAGE = "ghcr.io/mailcow/dockerapi:2.16@sha256:215ca0366a23b326f55d73bc3c25e1cbb7a57de2983146c7f36d19d6efbf4a53"
 OLD_IMAGE = "ghcr.io/mailcow/dockerapi:2.12@sha256:90d6f26eb3fb8a47696d8719b71e9159849d5b49e4ce3e48967f2dfb5a8df55a"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/dockerapi:2.11"
+ADAPTER = ROOT / "data/Dockerfiles/dockerapi/main.py"
 
 
 class DockerApiScopeTests(unittest.TestCase):
@@ -35,7 +38,7 @@ class DockerApiScopeTests(unittest.TestCase):
         self.assertEqual(compose(source, dockerapi_image=""), before)
 
     def test_bundle_2_api_and_rollback(self):
-        source = (ROOT / "docker-compose.yml").read_text()
+        source = run("git", "show", "2b69422d0:docker-compose.yml")
         key = "dockerapi-mailcow"
         service = compose(run("git", "show", "529e9a298:docker-compose.yml"))["services"][key]
         self.assertEqual(service["image"], IMAGE)
@@ -43,6 +46,39 @@ class DockerApiScopeTests(unittest.TestCase):
         service["image"] = BUNDLE_IMAGE
         self.assertEqual(compose(source)["services"][key], service)
         self.assertEqual(compose(source, dockerapi_image="")["services"][key], service)
+
+    def test_reconnect_scope_and_stock_rollback(self):
+        source = (ROOT / "docker-compose.yml").read_text()
+        before = compose(run("git", "show", "2b69422d0:docker-compose.yml"))
+        self.assertIsNone(before["services"]["dockerapi-mailcow"].pop("command", None))
+        after = compose(source)
+        service = after["services"]["dockerapi-mailcow"]
+        self.assertEqual(service["image"], BUNDLE_IMAGE)
+        self.assertEqual(service.pop("command"), ["python", "legacy-main.py"])
+        mount = next(m for m in service["volumes"] if m["target"] == "/app/legacy-main.py")
+        self.assertTrue(mount["read_only"])
+        self.assertEqual(mount["source"], str(ADAPTER))
+        service["volumes"].remove(mount)
+        self.assertEqual(before, after)
+        rollback = compose(source, dockerapi_script="main.py")
+        self.assertEqual(rollback["services"]["dockerapi-mailcow"]["command"], ["python", "main.py"])
+
+    @unittest.skipUnless(os.getenv("MAILCOW_TEST_DOCKERAPI_RUNTIME") == "1", "Isolated Redis required")
+    def test_redis_reconnect_and_shutdown(self):
+        # Keep the namespace alive while the fixture shuts down and restarts its private Redis.
+        server = start(self, REDIS, "sh", "-ec", """
+            while :; do
+              redis-server --bind 127.0.0.1 --save '' --appendonly no
+              sleep 2
+            done
+        """)
+        args = ["docker", "run", "--rm", "--pull=never", "--network=container:" + server,
+                "--mount", f"type=bind,src={ADAPTER},dst=/app/legacy-main.py,readonly",
+                "--entrypoint", "python", "-i", BUNDLE_IMAGE, "-B", "-"]
+        for fixture in ("dockerapi_reconnect.py", "dockerapi_fixture.py"):
+            script = (ROOT / "helper-scripts/tests" / fixture).read_text()
+            out = run(*args, "2.17", "legacy-main", input=script)
+            self.assertIn("passed", out)
 
     @unittest.skipUnless(os.getenv("MAILCOW_TEST_DOCKERAPI_RUNTIME") == "1", "Enable offline API fixtures")
     def test_old_new_api_with_stubbed_clients(self):

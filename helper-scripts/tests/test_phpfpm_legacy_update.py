@@ -86,7 +86,7 @@ def check_legacy_schema(test, revision):
 
 
 def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=None, redis_image=None, unbound_image=None, rspamd_image=None, dockerapi_image=None, olefy_image=None,
-            watchdog_image=None, watchdog_script=None, watchdog_local_postfix=None):
+            watchdog_image=None, watchdog_script=None, watchdog_local_postfix=None, dockerapi_script=None):
     env = os.environ.copy()
     env.pop("PHPFPM_IMAGE", None)
     env.pop("NGINX_IMAGE", None)
@@ -96,6 +96,7 @@ def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=N
     env.pop("UNBOUND_IMAGE", None)
     env.pop("RSPAMD_IMAGE", None)
     env.pop("DOCKERAPI_IMAGE", None)
+    env.pop("DOCKERAPI_SCRIPT", None)
     env.pop("OLEFY_IMAGE", None)
     env.pop("WATCHDOG_IMAGE", None)
     env.pop("WATCHDOG_SCRIPT", None)
@@ -123,6 +124,8 @@ def compose(source, image=None, nginx_image=None, sogo_image=None, clamd_image=N
         env["RSPAMD_IMAGE"] = rspamd_image
     if dockerapi_image is not None:
         env["DOCKERAPI_IMAGE"] = dockerapi_image
+    if dockerapi_script is not None:
+        env["DOCKERAPI_SCRIPT"] = dockerapi_script
     if olefy_image is not None:
         env["OLEFY_IMAGE"] = olefy_image
     if watchdog_image is not None:

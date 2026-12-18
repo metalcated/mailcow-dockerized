@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import importlib
 import inspect
 import json
 import logging
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 sys.path.insert(0, "/app")
-import main
+main = importlib.import_module("legacy-main" if sys.argv[2:] == ["legacy-main"] else "main")
 from modules.DockerApi import DockerApi
 
 MODULE_HASHES = {
