@@ -38,6 +38,13 @@ The December console on `legacy` keeps the existing sign-in flow. Administrators
 land at `/debug` for the overview, service health and logs. The sidebar and
 management tabs reflect the signed-in account's permissions.
 
+The three-way appearance control on sign-in, password reset and the console
+offers **Light**, **Dark** and **Nordic Blue**. Use the arrow keys to switch
+when the control has focus. The browser remembers an explicit choice in a
+site-only `mc_theme` cookie. Existing Light and Dark preferences carry over;
+otherwise the console follows the system on page load. Nordic Blue uses the
+dark logo. This setting does not change SOGo.
+
 The header and sign-in page share the site's logo settings. Set the normal
 logo, dark logo and browser icon under **System settings > Options > Customize**.
 These are saved in Redis, not supplied by a Git checkout. Back them up separately

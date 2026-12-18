@@ -146,10 +146,29 @@ async function testRowConfirmation(p) {
   assert.deepEqual(writes,[['POST',{items:'["billing@example.org"]',csrf_token:'fixture-csrf'}]]);
 }
 
+async function assertTheme(page, mode) {
+  const group = page.getByRole('radiogroup',{name:'Appearance'});
+  assert.deepEqual(await group.getByRole('radio').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),
+    ['Light','Dark mode','Nordic Blue']);
+  assert.equal(await group.locator('input:checked').inputValue(),mode);
+  assert.equal(await page.getAttribute('html','data-mc-theme'),mode);
+  assert.equal(await page.locator('#dark-mode-theme').count(),mode==='light' ? 0 : 1);
+  const bounds = await group.boundingBox();
+  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=page.viewportSize().width);
+  const colors = {light:'rgb(245, 247, 250)',dark:'rgb(28, 32, 37)',nordic:'rgb(12, 22, 39)'};
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),colors[mode]);
+}
+
 async function test(browser) {
   const {page,calls,errors} = await render(browser,'debug');
   await page.waitForSelector('#host-sample.text-danger');
   await page.waitForFunction(()=>document.querySelector('#host_cpu_usage').textContent==='12%',null,{timeout:9000});
+  await assertTheme(page,'light');
+  await stableHover(page,'.mc-theme input[value=nordic]','.mc-tools');
+  await page.getByRole('radio',{name:'Nordic Blue'}).check();
+  await assertTheme(page,'nordic');
+  assert.equal(await page.locator('.mc-top').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(9, 28, 54)');
+  assert.equal(await page.locator('.mc-metric').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(21, 36, 59)');
   const open = async service=>{
     const panel = '#'+service+'-mailcowCollapse';
     await page.click('[data-bs-target="'+panel+'"]');
@@ -197,6 +216,7 @@ async function test(browser) {
   await page.click('.mc-notice .btn-close');
   await page.reload();
   await page.waitForSelector('#tab-logs.active #tab-dovecot-logs.active');
+  await assertTheme(page,'nordic');
   await page.click('[data-bs-target="#tab-containers"]');
   await page.waitForSelector('#tab-containers.active');
   assert.deepEqual(errors,[]);
@@ -207,21 +227,50 @@ async function test(browser) {
     const normal = ['light','both'].includes(logo) ? '/light.png' : '/img/cow_mailcow.svg';
     const night = ['dark','both'].includes(logo) ? '/dark.png' : normal;
     assert.equal(await p.getAttribute('.main-logo:visible','src'),normal);
-    await p.click('#dark-mode-toggle');
+    await p.getByRole('radio',{name:'Dark mode'}).check();
+    await assertTheme(p,'dark');
     assert.equal(await p.getAttribute('.main-logo-dark:visible','src'),night);
     assert.equal(await p.locator('.brand-backed').count(),logo === 'light' ? 1 : 0);
     await p.reload();
     await p.waitForSelector('.main-logo-dark:visible');
-    await p.click('#dark-mode-toggle');
+    await p.getByRole('radio',{name:'Dark mode'}).press('ArrowRight');
+    await assertTheme(p,'nordic');
+    assert.equal(await p.getAttribute('.main-logo-dark:visible','src'),night);
+    await p.reload();
+    await p.waitForSelector('.main-logo-dark:visible');
+    await assertTheme(p,'nordic');
+    await p.getByRole('radio',{name:'Nordic Blue'}).press('ArrowRight');
+    await assertTheme(p,'light');
     await p.waitForSelector('.main-logo:visible');
+    assert.deepEqual(errors,[]);
+    await p.close();
+  }
+  for (const old of ['dark','light']) {
+    const {page:p,errors} = await render(browser,'index','',375,old==='light');
+    assert.equal((await p.context().cookies()).some(c=>c.name==='mc_theme'),false);
+    await p.evaluate(value=>localStorage.setItem('theme',value),old);
+    await p.reload();
+    await p.waitForSelector('.mc-theme input:checked');
+    await assertTheme(p,old);
+    const saved = (await p.context().cookies()).find(c=>c.name==='mc_theme');
+    assert.deepEqual([saved.value,saved.secure,saved.sameSite,saved.path],[old,true,'Lax','/']);
+    assert.equal(await p.evaluate(()=>localStorage.getItem('theme')),null);
+    await p.reload();
+    await p.waitForSelector('.mc-theme input:checked');
+    await assertTheme(p,old);
     assert.deepEqual(errors,[]);
     await p.close();
   }
   const views=[['admin','admin',1250],['mailbox','admin',1280],['mailbox','domainadmin',390],['user','user',1200],
     ['queue','admin',390],['quarantine','user',375],['user','user',390],['domainadmin','domainadmin',390],
-    ['reset-password','',375],['debug','admin',390]];
+    ['reset-password','',320],['debug','admin',320]];
   for (const [view,role,width] of views) {
     const {page:p,errors} = await render(browser,view,role,width,true);
+    await assertTheme(p,'dark');
+    if (view==='reset-password' || view==='debug' || role==='admin') {
+      await p.getByRole('radio',{name:'Nordic Blue'}).check();
+      await assertTheme(p,'nordic');
+    }
     assert.equal(await p.locator('.nav-tabs .dropdown-toggle').count(),0);
     if (view==='user' && width>=768) {
       assert.equal(await p.locator('#user-content .mc-usage progress').getAttribute('value'),'50');

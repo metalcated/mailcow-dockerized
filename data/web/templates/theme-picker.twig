@@ -1,0 +1,12 @@
+<div class="mc-theme" role="radiogroup" aria-label="{{ lang.header.appearance|default('Appearance') }}">
+  {% for mode, option in {
+    light: {icon: 'sun-fill', label: lang.header.theme_light|default('Light')},
+    dark: {icon: 'moon-fill', label: lang.header.theme_switch|default('Dark mode')},
+    nordic: {icon: 'image-alt', label: lang.header.theme_nordic|default('Nordic Blue')}
+  } %}
+    <label>
+      <input type="radio" name="mc-theme" value="{{ mode }}" aria-label="{{ option.label }}">
+      <span data-label="{{ option.label }}" aria-hidden="true"><i class="bi bi-{{ option.icon }}"></i></span>
+    </label>
+  {% endfor %}
+</div>

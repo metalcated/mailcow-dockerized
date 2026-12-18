@@ -69,7 +69,7 @@ $(document).ready(function() {
   });
   // set default ChartJs Font Color
   Chart.defaults.color = () => getComputedStyle(document.body).getPropertyValue('--mc-muted').trim();
-  $('#dark-mode-toggle').on('change', function() {
+  $('.mc-theme input').on('change', function() {
     requestAnimationFrame(() => Object.values(Chart.instances).forEach(chart => chart.update('none')));
   });
   // create host cpu and mem charts

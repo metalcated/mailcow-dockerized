@@ -1,5 +1,4 @@
 $(document).ready(function() {
-  var theme = localStorage.getItem("theme");
-  localStorage.clear();
-  localStorage.setItem("theme", theme);
+  // The head already migrated the old theme setting before sign-in cleanup.
+  try { localStorage.clear(); } catch (_) { /* Storage may be disabled. */ }
 });
