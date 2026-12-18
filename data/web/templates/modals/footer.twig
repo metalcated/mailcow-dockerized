@@ -290,30 +290,32 @@
 </div>
 {% endif %}
 {% if mailcow_cc_role == 'admin' %}
-<div id="RestartContainer" class="modal fade" role="dialog">
+<div id="RestartContainer" class="modal fade" role="dialog" tabindex="-1" aria-labelledby="restartTitle">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header">
-        <h4 class="modal-title">{{ lang.footer.restart_container }} (<code id="containerName"></code>)</h4>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <h4 class="modal-title" id="restartTitle">{{ lang.footer.restart_container }} (<code id="containerName"></code>)</h4>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ lang.footer.cancel }}"></button>
       </div>
       <div class="modal-body">
         <p>{{ lang.footer.restart_container_info|raw }}</p>
         <hr>
-        <button class="btn btn-md d-block d-sm-inline btn-primary" id="triggerRestartContainer">{{ lang.footer.restart_now }}</button>
-        <br><br>
-        <div id="statusTriggerRestartContainer"></div>
+        <div id="statusTriggerRestartContainer" role="status"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ lang.footer.cancel }}</button>
+        <button type="button" class="btn btn-danger" id="triggerRestartContainer" disabled>{{ lang.footer.restart_now }}</button>
       </div>
     </div>
   </div>
 </div>
 {% endif %}
-<div id="ConfirmDeleteModal" class="modal fade" role="dialog">
+<div id="ConfirmDeleteModal" class="modal fade" role="dialog" tabindex="-1" aria-labelledby="mc-delete-title" aria-describedby="DeleteText ItemsToDelete">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 class="modal-title">{{ lang.footer.confirm_delete }}</h3>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <h3 class="modal-title" id="mc-delete-title">{{ lang.footer.confirm_delete }}</h3>
+        <button type="button" class="btn-close" aria-label="{{ lang.footer.dismiss }}" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
         <p id="DeleteText">{{ lang.footer.delete_these_items }}</p>

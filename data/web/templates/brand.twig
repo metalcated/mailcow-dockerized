@@ -1,0 +1,4 @@
+{% set normal = logo|default('/img/cow_mailcow.svg') %}
+{% set title = ui_texts.title_name|striptags|default('mailcow') %}
+<img class="main-logo" src="{{ normal }}" alt="{{ title }}">
+<img class="main-logo-dark d-none{% if not logo_dark and logo %} brand-backed{% endif %}" src="{{ logo_dark|default(normal) }}" alt="{{ title }}">

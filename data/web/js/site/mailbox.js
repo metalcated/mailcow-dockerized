@@ -425,6 +425,21 @@ jQuery(function($){
   function humanFileSize(i){if(Math.abs(i)<1024)return i+" B";var B=["KiB","MiB","GiB","TiB","PiB","EiB","ZiB","YiB"],e=-1;do{i/=1024,++e}while(Math.abs(i)>=1024&&e<B.length-1);return i.toFixed(1)+" "+B[e]}
   function unix_time_format(i){return""==i?'<i class="bi bi-x"></i>':new Date(i?1e3*i:0).toLocaleDateString(void 0,{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"})}
 
+  function quotaSize(used, limit, unlimited) {
+    if (!Number.isFinite(used) || used < 0 || !Number.isFinite(limit) || limit < 0) return '&#8212;';
+    return '<span class="mc-quota-size">' + humanFileSize(used) +
+      ' <span>/ ' + (unlimited ? '&infin;' : humanFileSize(limit)) + '</span></span>';
+  }
+
+  function quotaMeter(percent) {
+    if (!Number.isFinite(percent) || percent < 0) return '&#8212;';
+    // Match Mailcow's warning levels. Only the fill is capped for over-quota accounts.
+    var level = percent >= 90 ? 'high' : percent >= 75 ? 'warning' : 'normal';
+    return '<span class="mc-usage mc-usage-' + level + '">' +
+      '<progress aria-hidden="true" max="100" value="' + Math.min(percent, 100) + '"></progress>' +
+      percent + '%</span>';
+  }
+
   $(".refresh_table").on('click', function(e) {
     e.preventDefault();
     var table_name = $(this).data('table');
@@ -550,13 +565,15 @@ jQuery(function($){
           defaultContent: ''
         },
         {
-          title: lang.domain_quota,
+          title: lang.allocated_quota,
           data: 'quota',
           searchable: false,
           defaultContent: '',
           render: function (data, type) {
             data = data.split("/");
-            return humanFileSize(data[0]) + " / " + humanFileSize(data[1]);
+            var used = Number(data[0]), limit = Number(data[1]);
+            if (type !== 'display') return used;
+            return quotaSize(used, limit) + (limit > 0 ? quotaMeter(Math.round(100 * used / limit)) : '');
           }
         },
         {
@@ -635,9 +652,7 @@ jQuery(function($){
           searchable: false,
           defaultContent: '',
           responsivePriority: 6,
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':(0==data?'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>':2==data&&'&#8212;');
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -817,9 +832,7 @@ jQuery(function($){
           data: 'attributes.active',
           defaultContent: '',
           responsivePriority: 4,
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang_edit.ratelimit,
@@ -884,12 +897,11 @@ jQuery(function($){
         url: "/api/v1/get/mailbox/datatables",
         dataSrc: function(json){
           $.each(json.data, function (i, item) {
+            var limit = Number(item.quota);
             item.quota = {
               sortBy: item.quota_used,
-              value: item.quota
-            }
-            item.quota.value = (item.quota.value == 0 ? "∞" : humanFileSize(item.quota.value));
-            item.quota.value = humanFileSize(item.quota_used) + "/" + item.quota.value;
+              value: quotaSize(Number(item.quota_used), limit, limit === 0)
+            };
 
             item.max_quota_for_mbox = humanFileSize(item.max_quota_for_mbox);
             item.last_mail_login = (item.attributes.imap_access == 1 ? '<div class="text-start badge bg-info mb-2" style="min-width: 70px;">IMAP @ ' + unix_time_format(Number(item.last_imap_login)) + '</div><br>' : '') +
@@ -956,9 +968,7 @@ jQuery(function($){
             }
             item.in_use = {
               sortBy: item.percent_in_use,
-              value: '<div class="progress">' +
-              '<div class="progress-bar-mailbox progress-bar progress-bar-' + item.percent_class + '" role="progressbar" aria-valuenow="' + item.percent_in_use + '" aria-valuemin="0" aria-valuemax="100" ' +
-              'style="min-width:2em;width:' + item.percent_in_use + '%">' + item.percent_in_use + '%' + '</div></div>'
+              value: limit === 0 ? '&infin;' : quotaMeter(Number(item.percent_in_use))
             };
             item.username = escapeHtml(item.username);
             item.name = escapeHtml(item.name);
@@ -1004,7 +1014,7 @@ jQuery(function($){
           title: lang.domain_quota,
           data: 'quota.value',
           searchable: false,
-          responsivePriority: 8,
+          responsivePriority: 7,
           defaultContent: ''
         },
         {
@@ -1012,7 +1022,7 @@ jQuery(function($){
           data: 'last_mail_login',
           searchable: false,
           defaultContent: '',
-          responsivePriority: 7
+          responsivePriority: 9
         },
         {
           title: lang.last_pw_change,
@@ -1025,7 +1035,7 @@ jQuery(function($){
           data: 'in_use.value',
           searchable: false,
           defaultContent: '',
-          responsivePriority: 9,
+          responsivePriority: 8,
           className: 'dt-data-w100'
         },
         {
@@ -1120,9 +1130,7 @@ jQuery(function($){
           searchable: false,
           defaultContent: '',
           responsivePriority: 4,
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':(0==data?'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>':2==data&&'&#8212;');
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1346,9 +1354,7 @@ jQuery(function($){
           data: 'attributes.active',
           defaultContent: '',
           responsivePriority: 4,
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':(0==data?'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>':2==data&&'&#8212;');
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1458,9 +1464,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':(0==data?'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>':2==data&&'&#8212;');
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1604,9 +1608,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':(0==data?'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>':2==data&&'&#8212;');
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1701,9 +1703,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':0==data&&'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1808,9 +1808,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':0==data&&'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -1963,9 +1961,7 @@ jQuery(function($){
           data: 'active',
           defaultContent: '',
           responsivePriority: 6,
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':0==data&&'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -2062,9 +2058,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':0==data&&'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -2198,9 +2192,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>':0==data&&'<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.status,

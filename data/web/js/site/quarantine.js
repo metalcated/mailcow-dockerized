@@ -77,7 +77,7 @@ jQuery(function($){
               '<a href="#" data-item="' + encodeURI(item.id) + '" class="btn btn-xs btn-info show_qid_info"><i class="bi bi-file-earmark-text"></i> ' + lang.show_item + '</a>' +
               '</div>';
             }
-            item.chkbox = '<input type="checkbox" class="form-check-input" data-id="qitems" name="multi_select" value="' + item.id + '" />';
+            item.chkbox = '<input type="checkbox" class="form-check-input" data-id="qitems" name="multi_select" value="' + escapeHtml(item.id) + '" />';
           });
 
           return data;
@@ -87,6 +87,7 @@ jQuery(function($){
         {
           // placeholder, so checkbox will not block child row toggle
           title: '',
+          responsivePriority: 1,
           data: null,
           searchable: false,
           orderable: false,
@@ -95,6 +96,7 @@ jQuery(function($){
         {
           title: '',
           data: 'chkbox',
+          responsivePriority: 2,
           searchable: false,
           orderable: false,
           defaultContent: ''
@@ -114,6 +116,7 @@ jQuery(function($){
         {
           title: lang.sender,
           data: 'sender',
+          responsivePriority: 4,
           className: 'senders-mw220',
           defaultContent: '',
           render: $.fn.dataTable.render.text()
@@ -121,16 +124,19 @@ jQuery(function($){
         {
           title: lang.subj,
           data: 'subject',
+          responsivePriority: 3,
           defaultContent: ''
         },
         {
           title: lang.rspamd_result,
           data: 'rspamdaction',
+          responsivePriority: 5,
           defaultContent: ''
         },
         {
           title: lang.rcpt,
           data: 'rcpt',
+          responsivePriority: 7,
           defaultContent: '',
           render: $.fn.dataTable.render.text()
         },
@@ -167,6 +173,7 @@ jQuery(function($){
         {
           title: lang.action,
           data: 'action',
+          responsivePriority: 6,
           className: 'dt-text-right dt-sm-head-hidden',
           defaultContent: ''
         },
@@ -178,27 +185,39 @@ jQuery(function($){
     });
   }
 
+  let detailRequest = 0;
+  const detail = $('#qidDetailModal');
+  const actions = detail.find('.dropup');
+  const items = actions.find('[data-id="qitems_single"]');
+  function clearDetails() {
+    detailRequest++;
+    actions.prop('hidden', true);
+    items.removeAttr('data-item').removeData('item');
+    items.filter('[id^=quick_]').removeAttr('href');
+    detail.find('[id^=qid_detail_]').empty();
+    $('#qid_error').hide();
+  }
+  detail.on('hidden.bs.modal', clearDetails);
   $('body').on('click', '.show_qid_info', function (e) {
     e.preventDefault();
-    var qitem = $(this).attr('data-item');
-    var qError = $("#qid_error");
-
-    $('#qidDetailModal').modal('show');
-    qError.hide();
-
+    const qitem = this.dataset.item;
+    if (!qitem || !/^[a-z0-9]+$/i.test(qitem)) return;
+    clearDetails();
+    const request = detailRequest;
+    $('#qid_loading').prop('hidden', false);
+    detail.modal('show');
+    function failed() {
+      if (request !== detailRequest) return;
+      $('#qid_loading').prop('hidden', true);
+      $('#qid_error').text(lang_footer.item_error).show();
+    }
     $.ajax({
       url: '/inc/ajax/qitem_details.php',
       data: { id: qitem },
       dataType: 'json',
       success: function(data){
-
-        $('[data-id="qitems_single"]').each(function(index) {
-          $(this).attr("data-item", qitem);
-        });
-
-        $("#quick_download_link").attr("onclick", "window.open('/inc/ajax/qitem_details.php?id=" + qitem + "&eml', '_blank')");
-        $("#quick_release_link").attr("onclick", "window.open('/inc/ajax/qitem_details.php?id=" + qitem + "&quick_release', '_blank')");
-        $("#quick_delete_link").attr("onclick", "window.open('/inc/ajax/qitem_details.php?id=" + qitem + "&quick_delete', '_blank')");
+        if (request !== detailRequest) return;
+        if (!data || data.error || typeof data.subject !== 'string') return failed();
 
         $('#qid_detail_subj').text(data.subject);
         $('#qid_detail_hfrom').text(data.header_from);
@@ -207,7 +226,7 @@ jQuery(function($){
         $('#qid_detail_recipients').html('');
         $('#qid_detail_symbols').html('');
         $('#qid_detail_fuzzy').html('');
-        if (typeof data.symbols !== 'undefined') {
+        if (Array.isArray(data.symbols)) {
           data.symbols.sort(function (a, b) {
             if (a.score === 0) return 1;
             if (b.score === 0) return -1;
@@ -224,7 +243,7 @@ jQuery(function($){
             if (value.score > 0) highlightClass = 'negative';
             else if (value.score < 0) highlightClass = 'positive';
             else highlightClass = 'neutral';
-            $('#qid_detail_symbols').append('<span data-bs-toggle="tooltip" class="rspamd-symbol ' + highlightClass + '" title="' + (value.options ? escapeHtml(value.options.join(', ')) : '') + '">' + value.name + ' (<span class="score">' + value.score + '</span>)</span>');
+            $('#qid_detail_symbols').append('<span data-bs-toggle="tooltip" class="rspamd-symbol ' + highlightClass + '" title="' + (Array.isArray(value.options) ? escapeHtml(value.options.join(', ')) : '') + '">' + escapeHtml(value.name) + ' (<span class="score">' + escapeHtml(value.score) + '</span>)</span>');
           });
           $('[data-bs-toggle="tooltip"]').tooltip();
         }
@@ -257,31 +276,31 @@ jQuery(function($){
         if (typeof data.attachments !== 'undefined') {
           qAtts.text('');
           $.each(data.attachments, function(index, value) {
-            qAtts.append(
-              '<p><a href="/inc/ajax/qitem_details.php?id=' + escapeHtml(qitem) + '&amp;att=' + index + '" target="_blank">' + escapeHtml(value[0]) + '</a> (' + escapeHtml(value[1]) + ')' +
-              ' - <small><a href="' + escapeHtml(value[3]) + '" target="_blank">' + lang.check_hash + '</a></small></p>'
-            );
+            if (!Array.isArray(value) || !/^\d+$/.test(index)) return;
+            const file = $('<a>', {href:'/inc/ajax/qitem_details.php?id=' + qitem + '&att=' + index,
+              target:'_blank', rel:'noopener noreferrer'}).text(value[0]);
+            const line = $('<p>').append(file, document.createTextNode(' (' + value[1] + ')'));
+            if (/^https:\/\/www\.virustotal\.com\/file\/[a-f0-9]{64}\/analysis\/$/.test(value[3])) {
+              line.append(' - ', $('<a>', {href:value[3], target:'_blank', rel:'noopener noreferrer'}).text(lang.check_hash));
+            }
+            qAtts.append(line);
           });
         }
         else {
           qAtts.text('-');
         }
-      },
-      error: function(data){
-        if (typeof data.error !== 'undefined') {
-          $('#qid_detail_subj').text('-');
-          $('#qid_detail_hfrom').text('-');
-          $('#qid_detail_efrom').text('-');
-          $('#qid_detail_score').html('-');
-          $('#qid_detail_recipients').html('-');
-          $('#qid_detail_symbols').html('-');
-          $('#qid_detail_fuzzy').html('-');
-          $('#qid_detail_text').text('-');
-          $('#qid_detail_text_from_html').text('-');
-          qError.text("Error loading quarantine item");
-          qError.show();
+        $('#qid_loading').prop('hidden', true);
+        if (actions.attr('data-acl') === '1') {
+          items.attr('data-item', qitem).data('item', qitem);
+          const link = '/inc/ajax/qitem_details.php?id=' + qitem + '&';
+          $('#quick_download_link').attr('href', link + 'eml');
+          $('#quick_release_link').attr('href', link + 'quick_release');
+          $('#quick_delete_link').attr('href', link + 'quick_delete');
+          items.filter('[id^=quick_]').attr({target:'_blank', rel:'noopener noreferrer'});
+          actions.prop('hidden', false);
         }
-      }
+      },
+      error: failed
     });
   });
 

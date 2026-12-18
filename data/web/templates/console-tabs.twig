@@ -1,0 +1,8 @@
+{% macro tab(target, label, active = false, group = '') %}
+  <li class="nav-item" role="presentation">
+    <button type="button" class="nav-link{% if active %} active{% endif %}" role="tab"
+            id="nav-{{ target }}" aria-controls="{{ target }}" aria-selected="{{ active ? 'true' : 'false' }}"
+            data-bs-toggle="tab" data-bs-target="#{{ target }}"
+            {% if group %}title="{{ group }}" aria-label="{{ label }} ({{ group }})"{% endif %}>{{ label }}</button>
+  </li>
+{% endmacro %}

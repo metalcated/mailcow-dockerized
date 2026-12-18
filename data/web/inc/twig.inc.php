@@ -8,7 +8,9 @@ use Twig\TwigFunction;
 $loader = new FilesystemLoader($_SERVER['DOCUMENT_ROOT'].'/templates');
 $twig = new Environment($loader, [
   'debug' => $DEV_MODE,
-  'cache' => $_SERVER['DOCUMENT_ROOT'].'/templates/cache',
+  // Keep the legacy compiled templates intact for a branch rollback.
+  'cache' => $_SERVER['DOCUMENT_ROOT'].'/templates/cache/console-v1',
+  'auto_reload' => true,
 ]);
 
 // functions

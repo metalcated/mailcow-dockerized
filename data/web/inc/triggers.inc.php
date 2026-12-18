@@ -169,13 +169,15 @@ if (isset($_SESSION['mailcow_cc_role'])) {
 if (isset($_SESSION['mailcow_cc_role']) && $_SESSION['mailcow_cc_role'] == "admin" && !isset($_SESSION['mailcow_cc_api'])) {
   // TODO: Move file upload to API?
 	if (isset($_POST["submit_main_logo"])) {
-    if ($_FILES['main_logo']['error'] == 0) {
-      customize('add', 'main_logo', $_FILES);
-    }
-    if ($_FILES['main_logo_dark']['error'] == 0) {
-      customize('add', 'main_logo_dark', $_FILES);
+    foreach (['main_logo', 'main_logo_dark', 'site_icon'] as $slot) {
+      if (isset($_FILES[$slot]) && $_FILES[$slot]['error'] === UPLOAD_ERR_OK) {
+        customize('add', $slot, $_FILES);
+      }
     }
 	}
+  if (isset($_POST['reset_brand']) && in_array($_POST['reset_brand'], ['main_logo', 'main_logo_dark', 'site_icon'], true)) {
+    customize('delete', $_POST['reset_brand']);
+  }
 	if (isset($_POST["reset_main_logo"])) {
     customize('delete', 'main_logo');
     customize('delete', 'main_logo_dark');

@@ -8,18 +8,70 @@ const DATETIME_FORMAT = {
   second: "2-digit"
 };
 
+// Keep a single pending intent; closing or pressing Escape never submits it.
+function reviewAction(target, message, callback) {
+  const dialog = document.getElementById('action-review');
+  if (dialog.open) return;
+  dialog.querySelector('h2').textContent = target.getAttribute('aria-label') || target.textContent.trim();
+  dialog.querySelector('p').textContent = message;
+  dialog.querySelector('.btn-secondary').onclick = () => dialog.close();
+  dialog.querySelector('.btn-danger').onclick = () => {
+    dialog.close();
+    if (target.isConnected && !target.disabled) callback();
+  };
+  dialog.showModal();
+}
+
+function requireReview(selector, message) {
+  document.querySelectorAll(selector).forEach(target => {
+    let approved = false;
+    target.addEventListener('click', event => {
+      if (approved) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      reviewAction(target, message, () => {
+        approved = true;
+        try { target.click(); } finally { approved = false; }
+      });
+    }, true);
+  });
+}
+
 $(document).ready(function() {
+  $('[data-review-key]').on('click', function() {
+    reviewAction(this, this.dataset.reviewKey, () => this.form.requestSubmit());
+  });
   // mailcow alert box generator
   window.mailcow_alert_box = function(message, type) {
-    msg = $('<span/>').text(message).text();
-    if (type == 'danger' || type == 'info') {
-      auto_hide = 0;
-      $('#' + localStorage.getItem("add_modal")).modal('show');
-      localStorage.removeItem("add_modal");
-    } else {
-      auto_hide = 5000;
+    const level = ['success', 'danger', 'warning', 'info'].includes(type) ? type : 'info';
+    if (level === 'danger' || level === 'info') {
+      try {
+        const modal = document.getElementById(sessionStorage.getItem('add_modal'));
+        sessionStorage.removeItem('add_modal');
+        if (modal && modal.matches('.modal') && modal.querySelector('[data-action="add_item"]')) {
+          $(modal).modal('show');
+        }
+      } catch (_) { /* Storage may be unavailable. Still show the notice. */ }
     }
-    $.notify({message: msg},{z_index: 20000, delay: auto_hide, type: type,placement: {from: "bottom",align: "right"},animate: {enter: 'animated fadeInUp',exit: 'animated fadeOutDown'}});
+    let stack = document.querySelector('body > .mc-notices');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'mc-notices';
+      document.body.append(stack);
+    }
+    const notice = document.createElement('div');
+    notice.className = 'mc-notice mc-notice-' + level;
+    notice.setAttribute('role', level === 'danger' ? 'alert' : 'status');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn-close';
+    close.setAttribute('aria-label', lang_footer.dismiss);
+    close.addEventListener('click', () => notice.remove());
+    const content = document.createElement('span');
+    content.textContent = message;
+    notice.append(content, close);
+    stack.append(notice);
+    if (level === 'success') setTimeout(() => notice.remove(), 6000);
   }
 
   $(".generate_password").click(async function( event ) {   
@@ -40,7 +92,7 @@ $(document).ready(function() {
       var random_passwd = GPW.pronounceable(random_passwd_length)
     }
     $(this).closest("form").find('[data-pwgen-field]').attr('type', 'text');
-    $(this).closest("form").find('[data-pwgen-field]').val(random_passwd);
+    $(this).closest("form").find('[data-pwgen-field]').val(random_passwd).trigger('input');
   });
   function str_rot13(str) {
     return (str + '').replace(/[a-z]/gi, function(s){
@@ -69,7 +121,11 @@ $(document).ready(function() {
   }
 
   // form cache
-  $('[data-cached-form="true"]').formcache({key: $(this).data('id')});
+  // A generated password can change input type. Only cache non-text choices.
+  $.fn.formcache.setDefaults({controls: ['select', 'input[type=checkbox]', 'input[type=radio]']});
+  $('[data-cached-form="true"][data-id]').each(function() {
+    $(this).formcache({key: this.dataset.id});
+  });
 
   //  tooltips
   $(function () {
@@ -90,7 +146,8 @@ $(document).ready(function() {
           key += ':' + id;
         }
 
-        var tab_id = $(e.target).attr('data-bs-target').substring(1);
+        if (!this.dataset.bsTarget) return;
+        var tab_id = this.dataset.bsTarget.substring(1);
         localStorage.setItem(key, tab_id);
       });
       // remember mobile tabs
@@ -118,10 +175,17 @@ $(document).ready(function() {
           key += ':' + id;
         }
         var lastTab = localStorage.getItem(key);
-        if (lastTab) {
-          $('[data-bs-target="#' + lastTab + '"]').click();
-          var tab = $('[id^="' + lastTab + '"]');
-          $(tab).find('.card-body.collapse:first').collapse('show');
+        if (!lastTab) return;
+        const trigger = Array.from(elem.querySelectorAll('button[data-bs-toggle="tab"]'))
+          .find(button => button.dataset.bsTarget === '#' + lastTab);
+        if (trigger) {
+          const parent = elem.closest('.tab-pane');
+          if (parent) {
+            const outer = document.getElementById('nav-' + parent.id);
+            if (outer) bootstrap.Tab.getOrCreateInstance(outer).show();
+          }
+          trigger.click();
+          $(document.getElementById(lastTab)).find('.card-body.collapse:first').collapse('show');
         }
       });
   })();
@@ -130,7 +194,8 @@ $(document).ready(function() {
   $(document).on("shown.bs.collapse shown.bs.tab", function (e) {
 	  var target = $(e.target);
 	  if($(window).width() <= 767) {
-		  var offset = target.offset().top - 60;
+		  var panel = target.closest('.responsive-tabs .card');
+		  var offset = (panel.length ? panel : target).offset().top - ($('.mc-top').outerHeight() || 0) - 10;
 		  $("html, body").stop().animate({
 		    scrollTop: offset
 		  }, 100);
@@ -270,38 +335,51 @@ $(document).ready(function() {
   });
   // Textarea line numbers
   $(".textarea-code").numberedtextarea({allowTabChar: true});
-  // trigger container restart
-  $('#RestartContainer').on('show.bs.modal', function(e) {
-    var container = $(e.relatedTarget).data('container');
-    $('#containerName').text(container);
-    $('#triggerRestartContainer').click(function(){
-      $(this).prop("disabled",true);
-      $(this).html('<div class="spinner-border text-white" role="status"><span class="visually-hidden">Loading...</span></div>');
-      $('#statusTriggerRestartContainer').html(lang_footer.restarting_container);
-      $.ajax({
-        method: 'get',
-        url: '/inc/ajax/container_ctrl.php',
-        timeout: docker_timeout,
-        data: {
-        'service': container,
-        'action': 'restart'
-        }
-      })
-      .always( function (data, status) {
-        $('#statusTriggerRestartContainer').append(data);
-        var htmlResponse = $.parseHTML(data)
-        if ($(htmlResponse).find('span').hasClass('text-success')) {
-          $('#triggerRestartContainer').html('<i class="bi bi-check-lg"></i> ');
-          setTimeout(function(){
-            $('#RestartContainer').modal('toggle');
-            window.location = window.location.href.split("#")[0];
-          }, 1200);
-        } else {
-          $('#triggerRestartContainer').html('<i class="bi bi-slash-lg"></i> ');
-        }
-      })
+  // Both the navigation shortcut and container rows share this dialog.
+  const restart = $('#RestartContainer');
+  const submit = $('#triggerRestartContainer');
+  const status = $('#statusTriggerRestartContainer');
+  let service = null;
+  let pending = false;
+  function setPending(value) {
+    pending = value;
+    submit.prop('disabled', pending || !service);
+    restart.find('[data-bs-dismiss]').prop('disabled', pending);
+  }
+  restart.on('show.bs.modal', function(e) {
+    service = $(e.relatedTarget).data('container');
+    $('#containerName').text(service || '');
+    status.empty();
+    setPending(false);
+  }).on('hide.bs.modal', function(e) {
+    if (pending) return e.preventDefault();
+    service = null;
+    setPending(false);
+  });
+  submit.on('click', function() {
+    if (pending || !service) return;
+    setPending(true);
+    status.text(lang_footer.restarting_container);
+    $.ajax({
+      url: '/inc/ajax/container_ctrl.php',
+      cache: false,
+      timeout: docker_timeout,
+      dataType: 'html',
+      data: {service, action: 'restart'}
+    }).done(function(html) {
+      const result = $('<div>').append($.parseHTML(html));
+      const success = result.find('span.text-success').length > 0;
+      status.text(result.find('span').first().text() || lang_footer.restart_unknown);
+      if (success) {
+        setTimeout(() => window.location.reload(), 1200);
+      } else {
+        setPending(false);
+      }
+    }).fail(function() {
+      status.text(lang_footer.restart_unknown);
+      setPending(false);
     });
-  })
+  });
 
   // Jquery Datatables, enable responsive plugin
   $.extend($.fn.dataTable.defaults, {

@@ -12,14 +12,11 @@ $alertbox_log_parser = alertbox_log_parser($_SESSION);
 $alerts = [];
 if (is_array($alertbox_log_parser)) {
   foreach ($alertbox_log_parser as $log) {
-    $message = htmlspecialchars($log['msg'], ENT_QUOTES);
-    $message = strtr($message, ["\n" => '', "\r" => '', "\t" => '<br>']);
+    $message = str_replace("\t", "\n", (string)$log['msg']);
     $alerts[trim($log['type'], '"')][] = trim($message, '"');
   }
-  $alert = array_filter(array_unique($alerts));
-  foreach($alert as $alert_type => $alert_msg) {
-    // html breaks from mysql alerts, replace ` with '
-    $alerts[$alert_type] = implode('<hr class="alert-hr">', str_replace("`", "'", $alert_msg));
+  foreach ($alerts as $alert_type => $alert_msg) {
+    $alerts[$alert_type] = implode("\n", array_unique($alert_msg));
   }
   unset($_SESSION['return']);
 }

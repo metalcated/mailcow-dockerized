@@ -1,0 +1,28 @@
+<nav id="mc-nav" aria-label="{{ lang.header.navigation }}">
+  {% set admin = mailcow_cc_role == 'admin' %}
+  {% set items = [
+    ['debug', 'grid-1x2', lang.header.dashboard, admin, lang.header.mailcow_system],
+    ['admin', 'sliders', lang.header.system_settings, admin],
+    ['user', 'person-circle', lang.header.user_settings, not admin, lang.header.account],
+    ['mailbox', 'inboxes', lang.header.mail_settings, admin or mailcow_cc_role == 'domainadmin', lang.header.email],
+    ['quarantine', 'shield-check', lang.header.quarantine, true],
+    ['queue', 'list-task', lang.queue.queue_manager, admin]
+  ] %}
+  {% for item in items %}
+    {% if item[3] %}
+      {% if item[4]|default %}<div class="mc-section">{{ item[4] }}</div>{% endif %}
+      <a href="/{{ item[0] }}" title="{{ item[2] }}" aria-label="{{ item[2] }}"
+         {% if uri in ['/' ~ item[0], '/' ~ item[0] ~ '.php'] %}aria-current="page"
+         {% elseif uri starts with '/edit/' and return_to|split('?')|first in ['/' ~ item[0], '/' ~ item[0] ~ '.php'] %}aria-current="location"{% endif %}>
+        <i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span>{{ item[2] }}</span>
+      </a>
+    {% endif %}
+  {% endfor %}
+  {% if admin %}
+    <button type="button" data-bs-toggle="modal" data-container="sogo-mailcow" data-bs-target="#RestartContainer"
+            title="{{ lang.header.restart_sogo }}" aria-label="{{ lang.header.restart_sogo }}">
+      <i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>{{ lang.header.restart_sogo }}</span>
+    </button>
+  {% endif %}
+</nav>
+<button class="mc-scrim" type="button" tabindex="-1" aria-label="{{ lang.footer.cancel }}"></button>

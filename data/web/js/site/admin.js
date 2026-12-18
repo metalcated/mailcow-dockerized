@@ -21,7 +21,25 @@ jQuery(function($){
   $("#mass_exclude").change(function(){ $("#mass_include").selectpicker('deselectAll'); });
   $("#mass_include").change(function(){ $("#mass_exclude").selectpicker('deselectAll'); });
   $("#mass_disarm").click(function() { $("#mass_send").attr("disabled", !this.checked); });
-  $(".admin-ays-dialog").click(function() { return confirm(lang.ays); });
+  requireReview('.admin-ays-dialog', lang.ays);
+  const dark = document.getElementById('main_logo_dark_preview');
+  const normal = document.getElementById('main_logo_preview');
+  $('#brand-settings input[type=file]').each(function() {
+    const image = document.getElementById(this.name + '_preview');
+    const original = image.src;
+    let preview;
+    this.addEventListener('change', () => {
+      if (preview) URL.revokeObjectURL(preview);
+      preview = this.files.length ? URL.createObjectURL(this.files[0]) : null;
+      image.src = preview || original;
+      const useNormal = !document.getElementById('main_logo_dark_input').files.length &&
+        dark.dataset.custom === '0';
+      const backed = useNormal && (normal.dataset.custom === '1' || document.getElementById('main_logo_input').files.length > 0);
+      if (useNormal) dark.src = normal.src;
+      dark.classList.toggle('brand-backed', backed);
+      document.getElementById('logo-fallback').hidden = !backed;
+    });
+  });
   $(".validate_rspamd_regex").click(function( event ) {
     event.preventDefault();
     var regex_map_id = $(this).data('regex-map');
@@ -55,7 +73,6 @@ jQuery(function($){
     $("#confirm_show_rspamd_global_filters").hide();
     $("#rspamd_global_filters").removeClass("d-none");
   });
-  $("#super_delete").click(function() { return confirm(lang.queue_ays); });
 
   $(".refresh_table").on('click', function(e) {
     e.preventDefault();
@@ -125,10 +142,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            if(data == 1) return '<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>';
-            else return '<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -268,10 +282,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            if(data == 1) return '<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>';
-            else return '<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -416,10 +427,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            if(data == 1) return '<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>';
-            else return '<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,
@@ -494,10 +502,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            if(data == 1) return '<i class="bi bi-check-lg"><span class="sorting-value">1</span></i>';
-            else return '<i class="bi bi-x-lg"><span class="sorting-value">0</span></i>';
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,

@@ -1,28 +1,11 @@
 {% extends 'base.twig' %}
 
 {% block content %}
+<h1 class="mc-title">{{ lang.header.dashboard }}</h1>
+{% from 'console-tabs.twig' import tab %}
 <ul class="nav nav-tabs" role="tablist">
-  <li role="presentation" class="nav-item"><button class="nav-link active" data-bs-target="#tab-containers" aria-controls="tab-containers" role="tab" data-bs-toggle="tab">{{ lang.debug.system_containers }}</button></li>
-  <li class="nav-item dropdown">
-    <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#">{{ lang.debug.logs }}</a>
-    <ul class="dropdown-menu">
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.in_memory_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-postfix-logs" aria-selected="false" aria-controls="tab-postfix-logs" role="tab" data-bs-toggle="tab">Postfix</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-dovecot-logs" aria-selected="false" aria-controls="tab-dovecot-logs" role="tab" data-bs-toggle="tab">Dovecot</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-sogo-logs" aria-selected="false" aria-controls="tab-sogo-logs" role="tab" data-bs-toggle="tab">SOGo</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-netfilter-logs" aria-selected="false" aria-controls="tab-netfilter-logs" role="tab" data-bs-toggle="tab">Netfilter</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-autodiscover-logs" aria-selected="false" aria-controls="tab-autodiscover-logs" role="tab" data-bs-toggle="tab">Autodiscover</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-watchdog-logs" aria-selected="false" aria-controls="tab-watchdog-logs" role="tab" data-bs-toggle="tab">Watchdog</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-acme-logs" aria-selected="false" aria-controls="tab-acme-logs" role="tab" data-bs-toggle="tab">ACME</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-api-logs" aria-selected="false" aria-controls="tab-api-logs" role="tab" data-bs-toggle="tab">API</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-api-rl" aria-selected="false" aria-controls="tab-api-rl" role="tab" data-bs-toggle="tab">Ratelimits</button></li>
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.external_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-rspamd-history" aria-selected="false" aria-controls="tab-rspamd-history" role="tab" data-bs-toggle="tab">Rspamd</button></li>
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.static_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-ui" aria-selected="false" aria-controls="tab-ui" role="tab" data-bs-toggle="tab">Mailcow UI</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-sasl" aria-selected="false" aria-controls="tab-sasl" role="tab" data-bs-toggle="tab">SASL</button></li>
-    </ul>
-  </li>
+  {{ tab('tab-containers', lang.debug.system_containers, true) }}
+  {{ tab('tab-logs', lang.debug.logs) }}
 </ul>
 
 <div class="row">
@@ -30,15 +13,60 @@
     <div class="tab-content" style="padding-top:20px">
       <div role="tabpanel" class="tab-pane active" id="tab-containers">
 
-        <div class="card mb-4">
-          <div class="card-header fs-5">
-            <span>{{ ui_texts.title_name|raw }}</span>
+        {% set running = containers|filter(c => c.State.Running == 1)|length %}
+        <div class="mc-hostline">
+          <h2>{{ hostname }}</h2>
+          <small id="host-sample"></small>
+          <button class="mc-refresh" type="button" title="{{ lang.debug.refresh }}" aria-label="{{ lang.debug.refresh }}"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+        <div class="mc-summary">
+          <a class="mc-metric" href="#services">
+            <i class="bi bi-server"></i>
+            <span>{{ lang.debug.services }}</span>
+            <strong class="{{ running < containers|length ? 'mc-warn' : '' }}">{{ containers ? running ~ ' / ' ~ containers|length : '-' }}</strong>
+            <small>{{ containers ? lang.debug.container_running : lang.debug.unavailable }}</small>
+          </a>
+          <a class="mc-metric" href="/queue">
+            <i class="bi bi-inboxes"></i>
+            <span>{{ lang.queue.queue_manager }}</span>
+            <strong id="mc-queue">-</strong>
+            <small>{{ lang.debug.queue_count }} <i class="bi bi-arrow-up-right"></i></small>
+          </a>
+          <button type="button" class="mc-metric" id="mc-filter">
+            <i class="bi bi-shield-check"></i>
+            <span>{{ lang.debug.actions_total }}</span>
+            <strong id="mc-actions">-</strong>
+            <small>Rspamd <i class="bi bi-arrow-up-right"></i></small>
+          </button>
+          <div class="mc-metric">
+            <i class="bi bi-hdd"></i>
+            <span>{{ lang.debug.disk_usage }}</span>
+            <strong>{{ vmail_df[4]|default('-') }}</strong>
+            <small>{{ vmail_df[2]|default('-') }} / {{ vmail_df[1]|default('-') }}</small>
           </div>
+        </div>
+        <div class="mc-charts">
+          <section>
+            <h3><i class="bi bi-cpu"></i> CPU <strong id="host_cpu_usage">-</strong></h3>
+            <small><span id="host_cpu_cores">-</span> {{ lang.debug.cores }}</small>
+            <div><canvas id="host_cpu_chart" width="400" height="128"></canvas></div>
+          </section>
+          <section>
+            <h3><i class="bi bi-memory"></i> {{ lang.debug.memory }} <strong id="host_memory_usage">-</strong></h3>
+            <small id="host_memory_total">-</small>
+            <div><canvas id="host_mem_chart" width="400" height="128"></canvas></div>
+          </section>
+          <section>
+            <h3><i class="bi bi-bar-chart"></i> Rspamd</h3>
+            <div id="mc-distribution">{{ lang.debug.unavailable }}</div>
+          </section>
+        </div>
+        <details class="mc-host">
+          <summary>{{ lang.debug.host_details }} <span>{{ lang.debug.uptime }}: <b id="host_uptime">-</b></span></summary>
           <div class="card-body">
             <div class="row">
               <div class="col-sm-12 col-md-4 d-flex flex-column">
-                <img class="main-logo img-responsive my-auto m-auto" alt="mailcow-logo" style="max-width: 85%; max-height: 85%;" src="{{ logo|default('/img/cow_mailcow.svg') }}">
-                <img class="main-logo-dark img-responsive my-auto m-auto" alt="mailcow-logo-dark" style="max-width: 85%; max-height: 85%;" src="{{ logo_dark|default('/img/cow_mailcow.svg') }}">
+                {% include 'brand.twig' %}
               </div>
               <div class="col-sm-12 col-md-8">
                 <div class="table-responsive" style="margin-top: 10px;">
@@ -91,8 +119,8 @@
                         <td class="text-break">{{ timezone }}</td>
                       </tr>
                       <tr>
-                        <td>{{ lang.debug.uptime }}</td>
-                        <td id="host_uptime" class="text-break">-</td>
+                        <td>{{ lang.debug.services }}</td>
+                        <td>{{ running }} / {{ containers|length }}</td>
                       </tr>
                       <tr>
                         <td>{{ lang.debug.disk_usage }}</td>
@@ -113,16 +141,7 @@
                 </div>
               </div>
 
-              <div class="col-sm-6 mt-4">
-                <h3>CPU</h3>
-                <h5><span id="host_cpu_cores">-</span> {{ lang.debug.cores }} @ <span id="host_cpu_usage"></span></h5>
-                <canvas id="host_cpu_chart" width="400" height="200"></canvas>
-              </div>
-              <div class="col-sm-6 mt-4">
-                <h3>{{ lang.debug.memory|upper}}</h3>
-                <h5><span id="host_memory_total">-</span> @ <span id="host_memory_usage"></span></h5>
-                <canvas id="host_mem_chart" width="400" height="200"></canvas>
-              </div>
+              {# Host charts stay visible above the expandable details. #}
 
               <div class="col-sm-12">
                 <legend class="mt-4">
@@ -160,44 +179,32 @@
               </div>
             </div>
           </div>
-        </div>
-        <!-- container info -->
-        <div class="card mb-4">
-          <div class="card-header fs-5">
-            <span>{{ lang.debug.containers_info }}</span>
+        </details>
+        <details class="mc-host mc-checks" id="recent-checks">
+          <summary>{{ lang.debug.recent_checks }} <span id="mc-last-check"></span></summary>
+          <ul></ul>
+          <button type="button" class="btn btn-secondary btn-sm">{{ lang.debug.logs }} <i class="bi bi-arrow-up-right"></i></button>
+        </details>
+        <section id="services">
+          <div class="mc-service-tools">
+            <h2>{{ lang.debug.services }}</h2>
+            <label><i class="bi bi-search"></i><input type="search" aria-label="{{ lang.debug.filter_services }}" placeholder="{{ lang.debug.filter_services }}"></label>
           </div>
-          <div class="card-body p-0">
-            <div class="row mx-0">
-              <!-- rest of the containers -->
-              {% for container, container_info in containers %}
-                  <div class="col-md-6 col-sm-12 p-2">
-                    <div class="list-group-item p-0">
-                      <div class="d-flex p-2 list-group-header">
-                        <div>
-                          <span class="fw-bold">{{ container }}</span>
-                          <span class="d-block d-md-inline">({{ container_info.Config.Image }})</span>
-                          <small class="d-block">({{ lang.debug.started_on }} <span class="parse_date">{{ container_info.State.StartedAtHR }}</span>)</small>
-                          {% if container_info.State.Running == 1 %}
-                            <span class="badge fs-7 bg-success loader" style="min-width:100px">
-                              {{ lang.debug.container_running }}
-                              <span class="loader-dot">.</span>
-                              <span class="loader-dot">.</span>
-                              <span class="loader-dot">.</span>
-                            </span>
-                          {% elseif container_info.State %}
-                            <span class="badge fs-7 bg-danger" style="min-width:100px">
-                              {{ lang.debug.container_stopped }}
-                              <i class="bi-x ms-1"></i>
-                            </span>
-                          {% endif %}
-                        </div>
-                        <div class="mt-auto ms-auto">
-                          <button class="btn btn-light" type="button" data-bs-toggle="collapse" data-bs-target="#{{ container }}Collapse" aria-expanded="false" aria-controls="{{ container }}Collapse">
-                            <i class="bi bi-caret-down-fill caret"></i>
-                          </button>
-                        </div>
-                      </div>
+          <div class="mc-service-list">
+            <p class="p-3" id="mc-no-services" {{ containers ? 'hidden' : '' }}>{{ containers ? lang.debug.no_services : lang.debug.unavailable }}</p>
+            {% for container, container_info in containers %}
+              <div class="mc-service" data-name="{{ container }}">
+                {% set online = container_info.State.Running == 1 %}
+                <button type="button" class="mc-service-row" data-bs-toggle="collapse" data-bs-target="#{{ container }}Collapse" aria-expanded="false" aria-controls="{{ container }}Collapse">
+                  <strong>{{ container }}</strong>
+                  <span class="mc-service-state {{ online ? 'mc-running' : 'mc-stopped' }}">{{ online ? lang.debug.container_running : lang.debug.container_stopped }}</span>
+                  <span class="mc-image">{{ container_info.Config.Image|split('@')|first }}</span>
+                  <small>{{ lang.debug.started_on }} <span class="parse_date">{{ container_info.State.StartedAtHR }}</span></small>
+                  <i class="bi bi-chevron-down"></i>
+                </button>
                       <div class="collapse p-0 list-group-details container-details-collapse" id="{{ container }}Collapse" data-id="{{ container_info.Id }}">
+                        <code class="d-block text-break">{{ container_info.Config.Image }}</code>
+                        <small class="stats-sample"></small>
                         <div class="row p-2 pt-4">
                           <div class="mt-4 col-sm-12 col-md-6 d-flex flex-column">
                             <h6>Disk I/O</h6>
@@ -233,15 +240,29 @@
                           </div>
                         </div>
                       </div>
-                    </div>
-                  </div>
-              {% endfor %}
-            </div>
+              </div>
+            {% endfor %}
           </div>
-        </div>
+        </section>
       </div>
 
-      <div role="tabpanel" class="tab-pane" id="tab-postfix-logs">
+      <div role="tabpanel" class="tab-pane" id="tab-logs" aria-labelledby="nav-tab-logs">
+        <ul class="nav nav-tabs mc-log-tabs" role="tablist" aria-label="{{ lang.debug.logs }}">
+          {{ tab('tab-postfix-logs', 'Postfix', true, lang.debug.in_memory_logs) }}
+          {{ tab('tab-dovecot-logs', 'Dovecot', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-sogo-logs', 'SOGo', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-netfilter-logs', 'Netfilter', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-autodiscover-logs', 'Autodiscover', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-watchdog-logs', 'Watchdog', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-acme-logs', 'ACME', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-api-logs', 'API', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-api-rl', 'Ratelimits', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-rspamd-history', 'Rspamd', false, lang.debug.external_logs) }}
+          {{ tab('tab-ui', 'Mailcow UI', false, lang.debug.static_logs) }}
+          {{ tab('tab-sasl', 'SASL', false, lang.debug.static_logs) }}
+        </ul>
+        <div class="tab-content">
+      <div role="tabpanel" class="tab-pane active" id="tab-postfix-logs">
         <div class="debug-log-info">{{ lang.debug.log_info|format(log_lines+1)|raw }}</div>
         <div class="card">
           <div class="card-header d-flex align-items-center fs-5">
@@ -523,6 +544,8 @@
         </div>
       </div>
 
+        </div> <!-- /log panels -->
+      </div> <!-- /tab-logs -->
     </div> <!-- /tab-content -->
   </div> <!-- /col-md-12 -->
 </div> <!-- /row -->

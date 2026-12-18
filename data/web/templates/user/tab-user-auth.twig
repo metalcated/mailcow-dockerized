@@ -42,11 +42,13 @@
       <div class="row">
         <div class="col-md-3 col-12 text-sm-end text-start mb-4">{{ lang.user.in_use }}:</div>
         <div class="col-md-5 col-12">
-          <div class="progress">
-            <div class="progress-bar bg-{{ mailboxdata.percent_class }}" role="progressbar" aria-valuenow="{{ mailboxdata.percent_in_use }}" aria-valuemin="0" aria-valuemax="100" style="min-width:2em;width: {{ mailboxdata.percent_in_use }}%;">
-              {{ mailboxdata.percent_in_use }}%
+          {% if mailboxdata.quota > 0 %}
+            {% set usage = max(0, mailboxdata.percent_in_use|round) %}
+            <div class="mc-usage mc-usage-{{ usage >= 90 ? 'high' : (usage >= 75 ? 'warning' : 'normal') }}">
+              <progress aria-hidden="true" max="100" value="{{ min(usage, 100) }}"></progress>
+              {{ usage }}%
             </div>
-          </div>
+          {% endif %}
           <p>{{ mailboxdata.quota_used|formatBytes(2) }} / {% if mailboxdata.quota == 0 %}∞{% else %}{{ mailboxdata.quota|formatBytes(2) }}{% endif %}<br>{{ mailboxdata.messages }} {{ lang.user.messages }}</p>
           <hr>
           <p><a href="#pwChangeModal" data-bs-toggle="modal"><i class="bi bi-pencil-fill"></i> {{ lang.user.change_password }}</a></p>

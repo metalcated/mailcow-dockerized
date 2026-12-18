@@ -72,6 +72,7 @@ jQuery(function($){
         {
           title: '',
           data: 'chkbox',
+          responsivePriority: 1,
           searchable: false,
           orderable: false,
           defaultContent: ''
@@ -79,14 +80,21 @@ jQuery(function($){
         {
           title: 'QID',
           data: 'queue_id',
+          responsivePriority: 4,
           defaultContent: '',
           render: $.fn.dataTable.render.text()
         },
         {
           title: 'Queue',
           data: 'queue_name',
+          responsivePriority: 3,
           defaultContent: '',
-          render: $.fn.dataTable.render.text()
+          render: function (data, type) {
+            if (type !== 'display') return data;
+            var state = data === 'active' ? ' mc-active' :
+              (data === 'deferred' || data === 'hold' ? ' mc-restricted' : '');
+            return '<span class="mc-status' + state + '">' + escapeHtml(data || '') + '</span>';
+          }
         },
         {
           title: lang_admin.arrival_time,
@@ -108,12 +116,14 @@ jQuery(function($){
         {
           title: lang_admin.sender,
           data: 'sender',
+          responsivePriority: 2,
           defaultContent: '',
           render: $.fn.dataTable.render.text()
         },
         {
           title: lang_admin.recipients,
           data: 'recipients',
+          responsivePriority: 5,
           defaultContent: ''
         },
         {

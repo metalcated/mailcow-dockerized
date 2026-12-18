@@ -23,10 +23,55 @@ $(document).ready(function() {
     }
   });
 
-  // set update loop container list
-  containersToUpdate = {};
+  $('#services input[type=search]').on('input', function() {
+    const query = this.value.toLowerCase().trim();
+    let matches = 0;
+    $('.mc-service').each(function() {
+      this.hidden = !this.dataset.name.toLowerCase().includes(query);
+      if (!this.hidden) matches++;
+    });
+    $('#mc-no-services').prop('hidden', matches > 0);
+  });
+  $('.mc-refresh').on('click', () => window.location.reload());
+  $('#mc-filter, #recent-checks button').on('click', function() {
+    const id = this.id === 'mc-filter' ? '#tab-rspamd-history' : '#tab-watchdog-logs';
+    const tab = document.querySelector('[data-bs-target="' + id + '"]');
+    bootstrap.Tab.getOrCreateInstance(tab).show();
+    bootstrap.Tab.getOrCreateInstance(document.getElementById('nav-tab-logs')).show();
+    window.scrollTo(0,0);
+  });
+  // Fetch only once per overview, never from the chart polling loop.
+  $.getJSON('/api/v1/get/logs/watchdog/6').done(records => {
+    const checks = Array.isArray(records) ? records.filter(r => r && r.service && r.lvl != null) : [];
+    $('#mc-last-check').text(checks.length ? convertTimestampToLocalFormat(checks[0].time) : lang_debug.no_checks);
+    checks.forEach(check => {
+      const row = $('<li>').appendTo('#recent-checks ul');
+      $('<span>').text(check.service).appendTo(row);
+      $('<strong>').text(check.lvl + '%').addClass(Number(check.lvl) === 100 ? 'mc-running' : 'mc-stopped').appendTo(row);
+      $('<small>').text(convertTimestampToLocalFormat(check.time)).appendTo(row);
+    });
+  }).fail(() => $('#mc-last-check').text(lang_debug.unavailable));
+  $.getJSON('/api/v1/get/mailq/all').done(items => {
+    $('#mc-queue').text(Array.isArray(items)
+      ? items.length.toLocaleString() + (items.length >= 10000 ? '+' : '') : '-');
+  }).fail(() => $('#mc-queue').text(lang_debug.unavailable));
+  $.getJSON('/api/v1/get/rspamd/actions').done(actions => {
+    if (!Array.isArray(actions) || !actions.length) return;
+    const total = actions.reduce((sum, item) => sum + Number(item[1]), 0);
+    $('#mc-actions').text(total.toLocaleString());
+    const panel = $('#mc-distribution').empty();
+    actions.sort((a,b) => b[1] - a[1]).forEach(([label,count]) => {
+      const line = $('<div>').appendTo(panel);
+      $('<span>').text(label).appendTo(line);
+      $('<progress>').attr({max:total || 1, value:count,'aria-label':label}).appendTo(line);
+      $('<b>').text(Number(count).toLocaleString()).appendTo(line);
+    });
+  });
   // set default ChartJs Font Color
-  Chart.defaults.color = '#999';
+  Chart.defaults.color = () => getComputedStyle(document.body).getPropertyValue('--mc-muted').trim();
+  $('#dark-mode-toggle').on('change', function() {
+    requestAnimationFrame(() => Object.values(Chart.instances).forEach(chart => chart.update('none')));
+  });
   // create host cpu and mem charts
   createHostCpuAndMemChart();
   // check for new version
@@ -75,6 +120,7 @@ $(document).ready(function() {
     });
   });
   update_container_stats();
+  update_stats();
 });
 jQuery(function($){
   if (localStorage.getItem("current_page") === null) {
@@ -1016,15 +1062,15 @@ jQuery(function($){
       }).map(function(key) {
         var sym = item.symbols[key];
         if (sym.score < 0) {
-          sym.score_formatted = '(<span class="text-success"><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span class="text-success"><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
         else if (sym.score === 0) {
-          sym.score_formatted = '(<span><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
         else {
-          sym.score_formatted = '(<span class="text-danger"><b>' + sym.score + '</b></span>)';
+          sym.score_formatted = '(<span class="text-danger"><b>' + escapeHtml(sym.score) + '</b></span>)';
         }
-        var str = '<strong>' + key + '</strong> ' + sym.score_formatted;
+        var str = '<strong>' + escapeHtml(key) + '</strong> ' + sym.score_formatted;
         if (sym.options) {
           str += ' [' + escapeHtml(sym.options.join(", ")) + "]";
         }
@@ -1048,7 +1094,7 @@ jQuery(function($){
       } else if (item.action === 'spam' || item.action === 'reject') {
         item.action = "<div class='badge fs-6 bg-danger'>" + item.action + "</div>";
       } else {
-        item.action = "<div class='badge fs-6 bg-info'>" + item.action + "</div>";
+        item.action = "<div class='badge fs-6 bg-info'>" + escapeHtml(item.action) + "</div>";
       }
       var score_content;
       if (item.score < item.required_score) {
@@ -1060,9 +1106,8 @@ jQuery(function($){
         "sortBy": item.score,
         "value": score_content
       };
-      if (item.user == null) {
-        item.user = "none";
-      }
+      item.user = escapeHtml(item.user == null ? 'none' : item.user);
+      if (item.ip != null) item.ip = escapeHtml(item.ip);
     });
     } else if (table == 'autodiscover_log') {
       $.each(data, function (i, item) {
@@ -1089,7 +1134,9 @@ jQuery(function($){
       });
     } else if (table == 'watchdog') {
       $.each(data, function (i, item) {
+        if (item.service != null) item.service = escapeHtml(item.service);
         if (item.message == null) {
+          ['lvl','hpnow','hptotal','hpdiff'].forEach(key => { item[key] = Number(item[key]); });
           item.message = 'Health level: ' + item.lvl + '% (' + item.hpnow + '/' + item.hptotal + ')';
           if (item.hpdiff < 0) {
             item.trend = '<span class="badge fs-6 bg-danger"><i class="bi bi-caret-down-fill"></i> ' + item.hpdiff + '</span>';
@@ -1104,6 +1151,7 @@ jQuery(function($){
         else {
           item.trend = '';
           item.service = '';
+          item.message = escapeHtml(item.message);
         }
       });
     } else if (table == 'mailcow_ui') {
@@ -1112,27 +1160,32 @@ jQuery(function($){
         item.user = escapeHtml(item.user);
         item.call = escapeHtml(item.call);
         if (item.msg) item.msg = escapeHtml(item.msg);
-        item.task = '<code>' + item.task + '</code>';
-        item.type = '<span class="badge fs-6 bg-' + item.type + '">' + item.type + '</span>';
+        item.task = '<code>' + escapeHtml(item.task) + '</code>';
+        const level = ['info','warning','danger','success'].includes(item.type) ? item.type : 'secondary';
+        item.type = '<span class="badge fs-6 bg-' + level + '">' + escapeHtml(item.type) + '</span>';
       });
     } else if (table == 'sasl_log_table') {
       $.each(data, function (i, item) {
         if (item === null) { return true; }
         item.username = escapeHtml(item.username);
         item.real_rip = escapeHtml(item.real_rip);
-        item.service = '<div class="badge fs-6 bg-secondary">' + item.service.toUpperCase() + '</div>';
+        item.service = '<div class="badge fs-6 bg-secondary">' + escapeHtml(item.service.toUpperCase()) + '</div>';
       });
     } else if (table == 'general_syslog') {
       $.each(data, function (i, item) {
         if (item === null) { return true; }
-        if (item.message.match("^base64,")) {
+        let message = String(item.message || '');
+        if (message.startsWith('base64,')) {
+          message = message.slice(7);
           try {
-            item.message = atob(item.message.slice(7)).replace(/\\n/g, "<br />");
-          } catch(e) {
-            item.message = item.message.slice(7);
-          }
+            message = new TextDecoder().decode(Uint8Array.from(atob(message), c => c.charCodeAt(0)));
+          } catch (_) { /* Show undecodable records as plain text. */ }
+        }
+        if (message.length > 180 || message.includes('\n')) {
+          item.message = '<details class="mc-log-message"><summary>' + escapeHtml(message.split('\n')[0].slice(0, 100)) +
+            '...</summary>' + escapeHtml(message) + '</details>';
         } else {
-          item.message = escapeHtml(item.message);
+          item.message = escapeHtml(message);
         }
         item.call = escapeHtml(item.call);
         var danger_class = ["emerg", "alert", "crit", "err"];
@@ -1144,6 +1197,8 @@ jQuery(function($){
           item.priority = '<span class="badge fs-6 bg-warning">' + item.priority + '</span>';
         } else if (jQuery.inArray(item.priority, info_class) !== -1) {
           item.priority = '<span class="badge fs-6 bg-info">' + item.priority + '</span>';
+        } else {
+          item.priority = escapeHtml(item.priority || '-');
         }
       });
     } else if (table == 'apilog') {
@@ -1212,7 +1267,7 @@ jQuery(function($){
   // detect element visibility changes
   function onVisible(element, callback) {
     $(document).ready(function() {
-      element_object = document.querySelector(element);
+      const element_object = document.querySelector(element);
       if (element_object === null) return;
 
       new IntersectionObserver((entries, observer) => {
@@ -1240,68 +1295,53 @@ jQuery(function($){
   onVisible("[id^=rspamd_donut]", () => rspamd_pie_graph());
 
 
-  // start polling host stats if tab is active
-  onVisible("[id^=tab-containers]", () => update_stats());
-  // start polling container stats if collapse is active
-  var containerElements = document.querySelectorAll(".container-details-collapse");
-  for (let i = 0; i < containerElements.length; i++){
-    new IntersectionObserver((entries, observer) => {
-      entries.forEach(entry => {
-        if(entry.intersectionRatio > 0) {
-
-          if (!containerElements[i].classList.contains("show")){
-            var container = containerElements[i].id.replace("Collapse", "");
-            var container_id = containerElements[i].getAttribute("data-id");
-
-            // check if chart exists or needs to be created
-            if (!Chart.getChart(container + "_DiskIOChart"))
-              createReadWriteChart(container + "_DiskIOChart", "Read", "Write");
-            if (!Chart.getChart(container + "_NetIOChart"))
-              createReadWriteChart(container + "_NetIOChart", "Recv", "Sent");
-
-            // add container to polling list
-            containersToUpdate[container] = {
-              id: container_id,
-              state: "idle"
-            }
-
-            // stop polling if collapse is closed
-            containerElements[i].addEventListener('hidden.bs.collapse', function () {
-              var diskIOCtx = Chart.getChart(container + "_DiskIOChart");
-              var netIOCtx = Chart.getChart(container + "_NetIOChart");
-
-              diskIOCtx.data.datasets[0].data = [];
-              diskIOCtx.data.datasets[1].data = [];
-              diskIOCtx.data.labels = [];
-              netIOCtx.data.datasets[0].data = [];
-              netIOCtx.data.datasets[1].data = [];
-              netIOCtx.data.labels = [];
-
-              diskIOCtx.update();
-              netIOCtx.update();
-
-              delete containersToUpdate[container];
-            });
-          }
-
-        }
-      });
-    }).observe(containerElements[i]);
-  }
+  $('button[data-bs-target="#tab-containers"]').on('shown.bs.tab', () => update_stats());
+  $('.container-details-collapse').on('shown.bs.collapse', function() {
+    const name = this.id.replace(/Collapse$/, '');
+    createReadWriteChart(name + "_DiskIOChart", "Read", "Write");
+    createReadWriteChart(name + "_NetIOChart", "Recv", "Sent");
+    containersToUpdate[name] = {id: this.dataset.id, state: 'idle'};
+    update_container_stats();
+  }).on('hidden.bs.collapse', function() {
+    const name = this.id.replace(/Collapse$/, '');
+    delete containersToUpdate[name];
+    ['_DiskIOChart', '_NetIOChart'].forEach(suffix => {
+      const chart = Chart.getChart(name + suffix);
+      if (chart) chart.destroy();
+      $('#' + name + suffix).addClass('d-none').prev().removeClass('d-none');
+    });
+    $(this).find('.stats-sample').empty();
+  });
 });
 
-
-// update system stats - every 5 seconds if system & container tab is active
-function update_stats(timeout=5){
-  if (!$('#tab-containers').hasClass('active')) {
-    // tab not active - dont fetch stats - run again in n seconds
-    return;
+const containersToUpdate = Object.create(null);
+let hostTimer, containerTimer, hostPending = false;
+async function getStats(path) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch('/api/v1/get/status/' + path, {cache:'no-cache', signal:controller.signal});
+    if (!response.ok) throw new Error('Status request failed');
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  window.fetch("/api/v1/get/status/host", {method:'GET',cache:'no-cache'}).then(function(response) {
-    return response.json();
-  }).then(function(data) {
-    console.log(data);
+function showSample(element, stale) {
+  if (!stale) element.data('sample', new Date().toLocaleTimeString());
+  const last = element.data('sample');
+  element.toggleClass('text-danger', stale).text(
+    (stale ? lang_debug.stats_stale + ' ' : '') + (last ? lang_debug.last_sample + ': ' + last : '')
+  );
+}
+
+function update_stats(timeout=5) {
+  clearTimeout(hostTimer);
+  if (hostPending || !$('#tab-containers').hasClass('active')) return;
+  hostPending = true;
+  getStats('host').then(function(data) {
+    if (!data || !data.memory || !data.cpu || !data.system_time) throw new Error('Missing host stats');
 
     if (data){
       // display table data
@@ -1309,9 +1349,9 @@ function update_stats(timeout=5){
       $("#host_uptime").text(formatUptime(data.uptime));
       $("#host_cpu_cores").text(data.cpu.cores);
       $("#host_cpu_usage").text(parseInt(data.cpu.usage).toString() + "%");
-      $("#host_memory_total").text((data.memory.total / (1024 ** 3)).toFixed(2).toString() + "GB");
+      $("#host_memory_total").text((data.memory.total / (1024 ** 3)).toFixed(1) + " GiB");
       $("#host_memory_usage").text(parseInt(data.memory.usage).toString() + "%");
-      $("#host_architecture").html(data.architecture);
+      $("#host_architecture").text(data.architecture);
       // update cpu and mem chart
       var cpu_chart = Chart.getChart("host_cpu_chart");
       var mem_chart = Chart.getChart("host_mem_chart");
@@ -1330,31 +1370,36 @@ function update_stats(timeout=5){
       mem_chart.update();
     }
 
-    // run again in n seconds
-    setTimeout(update_stats, timeout * 1000);
+    showSample($('#host-sample'), false);
+  }).catch(function() {
+    showSample($('#host-sample'), true);
+  }).finally(function() {
+    hostPending = false;
+    hostTimer = setTimeout(update_stats, timeout * 1000);
   });
 }
 // update specific container stats - every n (default 5s) seconds
 function update_container_stats(timeout=5){
+  clearTimeout(containerTimer);
 
   if ($('#tab-containers').hasClass('active')) {
     for (let container in containersToUpdate){
-      container_id = containersToUpdate[container].id;
+      const entry = containersToUpdate[container];
+      const element = $('#' + container + 'Collapse .stats-sample');
+      if ($('#' + container + 'Collapse').closest('.mc-service').prop('hidden')) continue;
       // check if container update stats is already running
       if (containersToUpdate[container].state == "running")
         continue;
       containersToUpdate[container].state = "running";
 
 
-      window.fetch("/api/v1/get/status/container/" + container_id, {method:'GET',cache:'no-cache'}).then(function(response) {
-        return response.json();
-      }).then(function(data) {
+      getStats('container/' + entry.id).then(function(data) {
+        if (containersToUpdate[container] !== entry) return;
+        if (!Array.isArray(data) || !data.length) throw new Error('Missing container stats');
         var diskIOCtx = Chart.getChart(container + "_DiskIOChart");
         var netIOCtx = Chart.getChart(container + "_NetIOChart");
 
-        console.log(container);
-        console.log(data);
-        prev_stats = null;
+        let prev_stats = null;
         if (data.length >= 2){
           prev_stats = data[data.length -2];
 
@@ -1372,7 +1417,7 @@ function update_container_stats(timeout=5){
           var time_diff = (new Date(data.read) - new Date(prev_stats.read)) / 1000;
 
           // calc disk io b/s
-          if ('io_service_bytes_recursive' in prev_stats.blkio_stats && prev_stats.blkio_stats.io_service_bytes_recursive !== null){
+          if (prev_stats.blkio_stats && data.blkio_stats && Array.isArray(prev_stats.blkio_stats.io_service_bytes_recursive) && Array.isArray(data.blkio_stats.io_service_bytes_recursive)){
             var prev_read_bytes = 0;
             var prev_write_bytes = 0;
             for (var i = 0; i < prev_stats.blkio_stats.io_service_bytes_recursive.length; i++){
@@ -1394,7 +1439,7 @@ function update_container_stats(timeout=5){
           }
 
           // calc net io b/s
-          if ('networks' in prev_stats){
+          if (prev_stats.networks && data.networks){
             var prev_recv_bytes = 0;
             var prev_sent_bytes = 0;
             for (var key in prev_stats.networks){
@@ -1415,16 +1460,17 @@ function update_container_stats(timeout=5){
           addReadWriteChart(netIOCtx, diff_bytes_recv, diff_bytes_sent, "");
         }
 
-        // run again in n seconds
-        containersToUpdate[container].state = "idle";
-      }).catch(err => {
-        console.log(err);
+        showSample(element, false);
+      }).catch(() => {
+        if (containersToUpdate[container] === entry) showSample(element, true);
+      }).finally(() => {
+        entry.state = 'idle';
       });
     }
   }
 
   // run again in n seconds
-  setTimeout(update_container_stats, timeout * 1000);
+  containerTimer = setTimeout(update_container_stats, timeout * 1000);
 }
 // format hosts uptime seconds to readable string
 function formatUptime(seconds){
@@ -1535,8 +1581,8 @@ function createHostCpuAndMemChart(){
     labels: [],
     datasets: [{
       label: "CPU %",
-      backgroundColor: "rgba(41, 187, 239, 0.3)",
-      borderColor: "rgba(41, 187, 239, 0.6)",
+      backgroundColor: "rgba(55, 127, 242, 0.12)",
+      borderColor: "#377ff2",
       pointRadius: 1,
       pointHitRadius: 6,
       borderWidth: 2,
@@ -1546,6 +1592,8 @@ function createHostCpuAndMemChart(){
     }]
   };
   var optionsCpu = {
+    plugins: {legend:{display:false}},
+    maintainAspectRatio: false,
     interaction: {
       mode: 'index'
     },
@@ -1556,12 +1604,14 @@ function createHostCpuAndMemChart(){
           display: false
         },
         ticks: {
+          maxTicksLimit: 4,
           callback: function(i, index, ticks) {
              return i.toFixed(0).toString() + "%";
           }
         }
       },
       xAxis: {
+        ticks: { maxTicksLimit: 4, maxRotation: 0 },
         grid: {
           display: false
         }
@@ -1573,8 +1623,8 @@ function createHostCpuAndMemChart(){
     labels: [],
     datasets: [{
       label: "MEM %",
-      backgroundColor: "rgba(41, 187, 239, 0.3)",
-      borderColor: "rgba(41, 187, 239, 0.6)",
+      backgroundColor: "rgba(29, 167, 132, 0.12)",
+      borderColor: "#1da784",
       pointRadius: 1,
       pointHitRadius: 6,
       borderWidth: 2,
@@ -1584,6 +1634,8 @@ function createHostCpuAndMemChart(){
     }]
   };
   var optionsMem = {
+    plugins: {legend:{display:false}},
+    maintainAspectRatio: false,
     interaction: {
       mode: 'index'
     },
@@ -1594,12 +1646,14 @@ function createHostCpuAndMemChart(){
           display: false
         },
         ticks: {
+          maxTicksLimit: 4,
           callback: function(i, index, ticks) {
             return i.toFixed(0).toString() + "%";
           }
         }
       },
       xAxis: {
+        ticks: { maxTicksLimit: 4, maxRotation: 0 },
         grid: {
           display: false
         }
@@ -1644,7 +1698,9 @@ function check_update(current_version, github_repo_url){
       } else {
         // update available
         $("#mailcow_update").removeClass("text-danger text-success").addClass("text-warning");
-        $("#mailcow_update").html(lang_debug.update_available + ` <a href="#" id="mailcow_update_changelog">`+latest_data.tag_name+`</a>`);
+        $("#mailcow_update").text(lang_debug.update_available + ' ').append(
+          $('<a>', {href:'#',id:'mailcow_update_changelog'}).text(latest_data.tag_name)
+        );
         $("#mailcow_update_changelog").click(function(){
           if (mailcow_cc_role !== "admin" && mailcow_cc_role !== "domainadmin")
             return;
@@ -1669,21 +1725,19 @@ function check_update(current_version, github_repo_url){
 function showVersionModal(title, version){
   $.ajax({
     type: 'GET',
-    url: 'https://api.github.com/repos/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tags/' + version,
+    url: 'https://api.github.com/repos/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tags/' + encodeURIComponent(version),
     dataType: 'json',
     success: function (data) {
-      var md = window.markdownit();
-      var result = md.render(data.body);
-      result = parseGithubMarkdownLinks(result);
-
-      $('#showVersionModal').find(".modal-title").html(title);
-      $('#showVersionModal').find(".modal-body").html(`
-        <h3>` + data.name + `</h3>
-        <span class="mt-4">` + result + `</span>
-        <span><b>Github Link:</b>
-          <a target="_blank" href="https://github.com/` + mailcow_info.project_owner + `/` + mailcow_info.project_repo + `/releases/tag/` + version + `">` + version + `</a>
-        </span>
-      `);
+      const md = window.markdownit({html:false});
+      const notes = $('<div class="mt-4">').html(parseGithubMarkdownLinks(md.render(data.body || '')));
+      notes.find('a').attr('rel', 'noopener noreferrer');
+      const link = new URL('https://github.com/');
+      link.pathname = '/' + mailcow_info.project_owner + '/' + mailcow_info.project_repo + '/releases/tag/' + encodeURIComponent(version);
+      $('#showVersionModal .modal-title').text(title);
+      $('#showVersionModal .modal-body').empty().append(
+        $('<h3>').text(data.name), notes, $('<b>').text('GitHub: '),
+        $('<a>', {href:link.href, target:'_blank', rel:'noopener noreferrer'}).text(version)
+      );
 
       new bootstrap.Modal(document.getElementById("showVersionModal"), {
         backdrop: 'static',

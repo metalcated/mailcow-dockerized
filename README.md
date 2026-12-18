@@ -32,6 +32,17 @@ This process does not imply that `legacy` automatically contains every upstream 
 [Administrator IP access](helper-scripts/admin-ip-access.md) limits management
 accounts to trusted networks while keeping mailbox self-service and SOGo public.
 
+### Administration console
+
+The December console on `legacy` keeps the existing sign-in flow. Administrators
+land at `/debug` for the overview, service health and logs. The sidebar and
+management tabs reflect the signed-in account's permissions.
+
+The header and sign-in page share the site's logo settings. Set the normal
+logo, dark logo and browser icon under **System settings > Options > Customize**.
+These are saved in Redis, not supplied by a Git checkout. Back them up separately
+before replacing them. See the [UI checks and rollback notes](helper-scripts/maintenance/admin-ui-audit.md).
+
 ### December 17, 2026 release
 
 Production switched to `legacy` at [42a5dd46b](https://github.com/metalcated/mailcow-dockerized/commit/42a5dd46ba107973cf094d0cb28a3249bdcfe3d1).

@@ -12,13 +12,13 @@
   <div class="row mb-2">
     <label class="control-label col-sm-2" for="address">{{ lang.edit.alias }}</label>
     <div class="col-sm-10">
-      <input class="form-control" type="text" name="address" value="{{ result.address }}" />
+      <input class="form-control" type="text" id="address" name="address" value="{{ result.address }}" />
     </div>
   </div>
   <div class="row mb-4">
-    <label class="control-label col-sm-2" for="goto">{{ lang.edit.target_address|raw }}</label>
+    <label class="control-label col-sm-2" for="textarea_alias_goto">{{ lang.edit.target_address|raw }}</label>
     <div class="col-sm-10">
-      <textarea id="textarea_alias_goto" class="form-control mb-4" autocapitalize="none" autocorrect="off" rows="10" id="goto" name="goto" required>{{ goto|replace({',': ', '}) }}</textarea>
+      <textarea id="textarea_alias_goto" class="form-control mb-4" autocapitalize="none" autocorrect="off" rows="10" name="goto" required>{{ goto|replace({',': ', '}) }}</textarea>
       <div class="form-check">
         <label><input class="form-check-input goto_checkbox" type="checkbox" value="1" name="goto_null"{% if result.goto == 'null@localhost' %} checked{% endif %}> {{ lang.add.goto_null }}</label>
       </div>

@@ -26,6 +26,7 @@ function customize($_action, $_item, $_data = null) {
       switch ($_item) {
         case 'main_logo':
         case 'main_logo_dark':
+        case 'site_icon':
           if (in_array($_data[$_item]['type'], array('image/gif', 'image/jpeg', 'image/pjpeg', 'image/x-png', 'image/png', 'image/svg+xml'))) {
             try {
               if (file_exists($_data[$_item]['tmp_name']) !== true) {
@@ -44,7 +45,14 @@ function customize($_action, $_item, $_data = null) {
                 );
                 return false;
               }
-              list($width, $height) = getimagesize($_data[$_item]['tmp_name']);
+              $dimensions = getimagesize($_data[$_item]['tmp_name']);
+              if ($_item === 'site_icon' && (!$dimensions || $dimensions[2] !== IMAGETYPE_PNG ||
+                  $_data[$_item]['type'] !== 'image/png' || $dimensions[0] !== $dimensions[1] ||
+                  $dimensions[0] > 256 || $_data[$_item]['size'] > 131072)) {
+                $_SESSION['return'][] = ['type' => 'danger', 'msg' => 'img_invalid'];
+                return false;
+              }
+              list($width, $height) = $dimensions;
               if ($width > $LOGO_LIMITS['max_width'] || $height > $LOGO_LIMITS['max_height']) {
                 $_SESSION['return'][] = array(
                   'type' => 'danger',
@@ -221,6 +229,7 @@ function customize($_action, $_item, $_data = null) {
       switch ($_item) {
         case 'main_logo':
         case 'main_logo_dark':
+        case 'site_icon':
           try {
             if ($redis->del(strtoupper($_item))) {
               $_SESSION['return'][] = array(
@@ -260,6 +269,7 @@ function customize($_action, $_item, $_data = null) {
         break;
         case 'main_logo':
         case 'main_logo_dark':
+        case 'site_icon':
           try {
             return $redis->get(strtoupper($_item));
           }
@@ -306,7 +316,7 @@ function customize($_action, $_item, $_data = null) {
             } else {
               $img_data = explode('base64,', customize('get', 'main_logo_dark'));
             }
-            if ($img_data[1]) {
+            if (!empty($img_data[1])) {
               $image->readImageBlob(base64_decode($img_data[1]));
               return $image->identifyImage();
             }
