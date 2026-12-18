@@ -17,7 +17,7 @@ VOLUME = "mysql-socket-vol-1"
 class SocketTests(unittest.TestCase):
     def test_only_six_client_mounts_change(self):
         before = compose(run("git", "show", "25730028b:docker-compose.yml"))
-        after = compose((ROOT / "docker-compose.yml").read_text())
+        after = compose(run("git", "show", "3f683023e:docker-compose.yml"))
         clients = set()
         for name, service in before["services"].items():
             for mount in service.get("volumes", []):
@@ -33,6 +33,11 @@ class SocketTests(unittest.TestCase):
         self.assertEqual(sum(m.get("source") == VOLUME
                              for m in before["services"][OWNER]["volumes"]), 1)
         self.assertEqual(after, before)
+        current = compose((ROOT / "docker-compose.yml").read_text())
+        def sockets(config):
+            return {name: mount for name, service in config["services"].items()
+                    for mount in service.get("volumes", []) if mount.get("source") == VOLUME}
+        self.assertEqual(sockets(current), sockets(after))
 
     @unittest.skipUnless(os.getenv("MAILCOW_TEST_SOCKET_RUNTIME") == "1",
                          "Requires all seven images cached locally")

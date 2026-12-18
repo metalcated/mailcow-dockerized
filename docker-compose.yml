@@ -567,6 +567,7 @@ services:
 
     dockerapi-mailcow:
       image: ${DOCKERAPI_IMAGE:-ghcr.io/mailcow/dockerapi:2.17@sha256:8dde2c7c365b37260e93e4e150428245ab6f20d36519abb5ba362b20b268a9cd}
+      command: ["python", "${DOCKERAPI_SCRIPT:-legacy-main.py}"]
       security_opt:
         - label=disable
       restart: always
@@ -580,6 +581,7 @@ services:
         - REDISPASS=${REDISPASS}
       volumes:
         - /var/run/docker.sock:/var/run/docker.sock:ro
+        - ./data/Dockerfiles/dockerapi/main.py:/app/legacy-main.py:ro,z
       networks:
         mailcow-network:
           aliases:

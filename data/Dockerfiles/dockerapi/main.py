@@ -12,6 +12,7 @@ from logging.config import dictConfig
 from fastapi import FastAPI, Response, Request
 from modules.DockerApi import DockerApi
 from redis import asyncio as aioredis
+from redis.exceptions import RedisError
 from contextlib import asynccontextmanager
 
 dockerapi = None
@@ -34,9 +35,9 @@ async def lifespan(app: FastAPI):
 
   # Init redis client
   if os.environ['REDIS_SLAVEOF_IP'] != "":
-    redis_client = redis = await aioredis.from_url(f"redis://{os.environ['REDIS_SLAVEOF_IP']}:{os.environ['REDIS_SLAVEOF_PORT']}/0", password=os.environ['REDISPASS'])
+    redis_client = aioredis.from_url(f"redis://{os.environ['REDIS_SLAVEOF_IP']}:{os.environ['REDIS_SLAVEOF_PORT']}/0", password=os.environ['REDISPASS'])
   else:
-    redis_client = redis = await aioredis.from_url("redis://redis-mailcow:6379/0", password=os.environ['REDISPASS'])
+    redis_client = aioredis.from_url("redis://redis-mailcow:6379/0", password=os.environ['REDISPASS'])
 
   # Init docker clients
   sync_docker_client = docker.DockerClient(base_url='unix://var/run/docker.sock', version='auto')
@@ -44,22 +45,20 @@ async def lifespan(app: FastAPI):
 
   dockerapi = DockerApi(redis_client, sync_docker_client, async_docker_client, logger)
 
-  logger.info("Subscribe to redis channel")
-  # Subscribe to redis channel
-  dockerapi.pubsub = redis.pubsub()
-  await dockerapi.pubsub.subscribe("MC_CHANNEL")
-  asyncio.create_task(handle_pubsub_messages(dockerapi.pubsub))
-
-
-  yield
-
-  # Close docker connections
-  dockerapi.sync_docker_client.close()
-  await dockerapi.async_docker_client.close()
-
-  # Close redis
-  await dockerapi.pubsub.unsubscribe("MC_CHANNEL")
-  await dockerapi.redis_client.close()
+  try:
+    # Own exactly one listener; never leave a detached task using closed clients.
+    async with asyncio.TaskGroup() as group:
+      ready = asyncio.Event()
+      listener = group.create_task(listen_for_commands(redis_client, logger, ready))
+      try:
+        await asyncio.wait_for(ready.wait(), timeout=45)
+        yield
+      finally:
+        listener.cancel()
+  finally:
+    dockerapi.sync_docker_client.close()
+    await dockerapi.async_docker_client.close()
+    await redis_client.aclose()
 
 app = FastAPI(lifespan=lifespan)
 
@@ -110,12 +109,12 @@ async def get_container(container_id : str):
     return Response(content=json.dumps(res, indent=4), media_type="application/json")
 
 @app.get("/containers/json")
-async def get_containers():
+async def get_containers(all: bool = False):
   global dockerapi
 
   containers = {}
   try:
-    for container in (await dockerapi.async_docker_client.containers.list()):
+    for container in (await dockerapi.async_docker_client.containers.list(all=all)):
       container_info = await container.show()
       containers.update({container_info['Id']: container_info})
     return Response(content=json.dumps(containers, indent=4), media_type="application/json")
@@ -193,7 +192,27 @@ async def post_container_update_stats(container_id : str):
   return Response(content=json.dumps(stats, indent=4), media_type="application/json")
 
 
-# PubSub Handler
+async def listen_for_commands(client, logger, ready):
+  delay = 1
+  while True:
+    try:
+      # Release the previous connection before retrying. Never replay a command.
+      async with client.pubsub() as channel:
+        async with async_timeout.timeout(10):
+          await channel.subscribe("MC_CHANNEL")
+          ack = await channel.get_message(timeout=5)
+          if not ack or ack["type"] != "subscribe" or ack["channel"] != b"MC_CHANNEL":
+            raise RedisError("Missing subscription acknowledgement")
+        ready.set()
+        logger.info("Subscribed to MC_CHANNEL")
+        delay = 1
+        await handle_pubsub_messages(channel)
+    except (RedisError, OSError, asyncio.TimeoutError) as error:
+      logger.warning("MC_CHANNEL unavailable (%s); retrying in %ds", type(error).__name__, delay)
+      await asyncio.sleep(delay)
+      delay = min(delay * 2, 30)
+
+
 async def handle_pubsub_messages(channel: aioredis.client.PubSub):
   global dockerapi
 
@@ -203,8 +222,10 @@ async def handle_pubsub_messages(channel: aioredis.client.PubSub):
         message = await channel.get_message(ignore_subscribe_messages=True, timeout=30)
         if message is not None:
           # Parse message
-          data_json = json.loads(message['data'].decode('utf-8'))
-          dockerapi.logger.info(f"PubSub Received - {json.dumps(data_json)}")
+          data_json = json.loads(message['data'])
+          if not isinstance(data_json, dict):
+            dockerapi.logger.warning("Ignoring non-object MC_CHANNEL message")
+            continue
 
           # Handle api_call
           if 'api_call' in data_json:
@@ -213,6 +234,7 @@ async def handle_pubsub_messages(channel: aioredis.client.PubSub):
               if 'post_action' in data_json and 'container_name' in data_json:
                 try:
                   """Dispatch container_post api call"""
+                  api_call_method_name = None
                   request_json = {}
                   if data_json['post_action'] == 'exec':
                     if 'request' in data_json:
@@ -241,13 +263,13 @@ async def handle_pubsub_messages(channel: aioredis.client.PubSub):
               else:
                 dockerapi.logger.error("api call: missing container_name, post_action or request")
             else:
-              dockerapi.logger.error("Unknwon PubSub recieved - %s" % json.dumps(data_json))
+              dockerapi.logger.error("Unknown MC_CHANNEL action")
           else:
-            dockerapi.logger.error("Unknwon PubSub recieved - %s" % json.dumps(data_json))
+            dockerapi.logger.error("Missing MC_CHANNEL action")
 
         await asyncio.sleep(0.0)
-    except asyncio.TimeoutError:
-      pass
+    except (json.JSONDecodeError, UnicodeDecodeError):
+      dockerapi.logger.warning("Ignoring malformed MC_CHANNEL message")
 
 if __name__ == '__main__':
   uvicorn.run(

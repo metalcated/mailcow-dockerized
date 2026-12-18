@@ -79,6 +79,10 @@ It records the exact `COMPOSE_FILE` order, read-only preflight, per-image
 checks and downgrade limits. Do not run with only `-f docker-compose.yml`,
 swap image tags alone or rerun the migration as a routine update.
 
+Docker API 2.17 also uses a [Redis listener adapter](helper-scripts/maintenance/2026-12-final.md#docker-api-reconnection)
+in **base Compose**, not a fourth overlay. Check its script against the
+packaged API and verify `MC_CHANNEL` after Docker API or Redis maintenance.
+
 Release history: [initial integration](helper-scripts/maintenance/2026-12-legacy.md)
 (`6f16baccd`), [PHP 8.5](helper-scripts/maintenance/2026-12-php85.md) and
 [MariaDB socket mounts](helper-scripts/maintenance/2026-12-mariadb-socket.md)
