@@ -89,7 +89,12 @@ jQuery(function($){
           data: 'queue_name',
           responsivePriority: 3,
           defaultContent: '',
-          render: $.fn.dataTable.render.text()
+          render: function (data, type) {
+            if (type !== 'display') return data;
+            var state = data === 'active' ? ' mc-active' :
+              (data === 'deferred' || data === 'hold' ? ' mc-restricted' : '');
+            return '<span class="mc-status' + state + '">' + escapeHtml(data || '') + '</span>';
+          }
         },
         {
           title: lang_admin.arrival_time,

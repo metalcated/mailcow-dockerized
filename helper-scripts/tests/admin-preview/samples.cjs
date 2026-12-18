@@ -1,10 +1,10 @@
 // Shared by the offline browser checks and the isolated review server.
 const mailboxes = ['Accounts','Billing','Helpdesk','Operations','Reports','Sales','Support'].map((name,i)=>{
-  const percent = [34,52,19,67,13,26,48][i];
+  const percent = [34,52,94,78,0,26,48][i];
   const login = 1797523520 - i*1234;
-  return {name,username:name.toLowerCase()+'@example.org',domain:'example.org',active:1,
+  return {name,username:name.toLowerCase()+'@example.org',domain:'example.org',active:[1,1,1,1,0,2,1][i],
     messages:1048+139*i,quota:10737418240,quota_used:Math.floor(10737418240*percent/100),
-    max_quota_for_mbox:21474836480,percent_in_use:percent,percent_class:'success',tags:[],
+    max_quota_for_mbox:21474836480,percent_in_use:percent,percent_class:percent>=90?'danger':percent>=75?'warning':'success',tags:[],
     last_imap_login:login,last_smtp_login:login-702,last_sso_login:login-1372,
     attributes:{passwd_update:'2026-11-11 13:00:00',imap_access:1,smtp_access:1,sieve_access:1,
       sogo_access:1,quarantine_notification:'daily',quarantine_category:'reject'}};

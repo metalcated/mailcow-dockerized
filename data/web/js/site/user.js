@@ -356,9 +356,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"></i>':0==data&&'<i class="bi bi-x-lg"></i>'
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.status,
@@ -474,9 +472,7 @@ jQuery(function($){
           title: lang.active,
           data: 'active',
           defaultContent: '',
-          render: function (data, type) {
-            return 1==data?'<i class="bi bi-check-lg"></i>':0==data&&'<i class="bi bi-x-lg"></i>'
-          }
+          render: mcActiveStatus
         },
         {
           title: lang.action,

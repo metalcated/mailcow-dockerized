@@ -85,6 +85,65 @@ async function stableHover(page,selector,anchor) {
   assert.deepEqual(await bounds(),resting,selector+' changed layout on mouseout');
 }
 
+async function testMailboxTable(p) {
+  const table = p.locator('#mailbox_table');
+  const search = p.locator('#mailbox_table_filter input[type=search]');
+  assert.equal(await search.getAttribute('aria-label'),'Search');
+  assert.equal(await table.locator('a.login_as').count(),0);
+  assert.deepEqual(await table.locator('.mc-status').allTextContents(),
+    ['Active','Active','Active','Active','Inactive','No login','Active']);
+  assert.equal(await table.locator('.mc-usage-high progress').getAttribute('value'),'94');
+  assert.equal(await table.locator('.mc-usage-warning progress').getAttribute('value'),'78');
+  assert.equal(await table.locator('progress[value="0"]').count(),1);
+  await stableHover(p,'#mailbox_table_filter input','#mailbox_table');
+  await search.fill('no-such-sample');
+  await table.locator('.dataTables_empty').waitFor();
+  await search.fill('billing');
+  const edit = table.locator('a[href="/edit/mailbox/billing%40example.org"]');
+  await edit.waitFor();
+  assert.equal(await edit.getAttribute('title'),'Edit');
+  assert.equal(await table.locator('tbody tr').count(),1);
+  const box = table.locator('input[name=multi_select]');
+  await box.check();
+  await stableHover(p,'#mailbox_table a.mc-row-action','#mailbox_table');
+  await box.uncheck();
+  await search.fill('');
+  await table.locator('tbody tr').nth(6).waitFor();
+  await table.getByRole('columnheader',{name:/Username/}).click();
+  await p.waitForFunction(()=>document.querySelector('#mailbox_table th.sorting_asc')?.textContent==='Username');
+  assert.equal(await p.locator('#mailbox_table_filter .mc-search').count(),1);
+  assert.deepEqual(await p.evaluate(()=>{
+    const saved = lang.active;
+    lang.active = 'Sales & Support <team>';
+    const badge = mcActiveStatus(1,'display');
+    lang.active = saved;
+    return [mcActiveStatus('1','sort'),mcActiveStatus(0,'filter'),badge.includes('Sales &amp; Support &lt;team&gt;')];
+  }),['1',0,true]);
+}
+
+async function testRowConfirmation(p) {
+  // Only the offline test.invalid fixture issues this request, never the preview.
+  const writes = [];
+  await p.route('https://test.invalid/api/v1/delete/mailbox',async route=>{
+    const req = route.request();
+    writes.push([req.method(),Object.fromEntries(new URLSearchParams(req.postData()))]);
+    await route.fulfill({json:[]});
+  });
+  for (const recipient of ['accounts','billing']) {
+    const remove = p.locator('#mailbox_table [data-id="single-mailbox"][data-item="'+recipient+'%40example.org"]');
+    await remove.click();
+    await p.waitForSelector('#ConfirmDeleteModal.show');
+    assert.equal(await p.innerText('#ItemsToDelete'),recipient+'@example.org');
+    assert.deepEqual(writes,[]);
+    if (recipient==='accounts') {
+      await p.click('#isCanceled');
+      await p.waitForSelector('#ConfirmDeleteModal',{state:'hidden'});
+    }
+  }
+  await Promise.all([p.waitForEvent('load'),p.click('#IsConfirmed')]);
+  assert.deepEqual(writes,[['POST',{items:'["billing@example.org"]',csrf_token:'fixture-csrf'}]]);
+}
+
 async function test(browser) {
   const {page,calls,errors} = await render(browser,'debug');
   await page.waitForSelector('#host-sample.text-danger');
@@ -154,6 +213,7 @@ async function test(browser) {
     const {page:p,errors} = await render(browser,view,role,width,true);
     assert.equal(await p.locator('.nav-tabs .dropdown-toggle').count(),0);
     if (view==='user' && width>=768) {
+      assert.equal(await p.locator('#user-content .mc-usage progress').getAttribute('value'),'50');
       const tabs = p.locator('#user-content > .nav-tabs [role=tab]');
       assert.deepEqual(await tabs.allTextContents(),['General','Details','Settings']);
       for (const id of ['tab-user-details','tab-user-settings','tab-user-auth']) {
@@ -182,6 +242,10 @@ async function test(browser) {
         await p.click('[data-bs-target="#collapse-tab-mailboxes"]');
         await p.waitForSelector('#collapse-tab-mailboxes.show');
         await p.waitForSelector('#mailbox_table tbody [data-id=mailbox]');
+        await p.click('#mailbox_table tbody tr:first-child td.dtr-control');
+        await p.waitForSelector('#mailbox_table td.child .mc-status');
+        assert.equal(await p.locator('#mailbox_table td.child a[href*="/edit/"]').innerText(),'Edit');
+        assert.equal(await p.locator('#mailbox_table td.child a.login_as').count(),0);
       }
       if (role === 'admin') {
         await p.waitForSelector('#domain_table tbody [data-id=domain]');
@@ -194,6 +258,12 @@ async function test(browser) {
           return [s.textDecorationLine,s.borderBottomWidth,parseFloat(s.borderRadius)>0];
         });
         assert.deepEqual(tabStyle,['none','0px',true]);
+        assert.equal(await p.locator('#domain_table .mc-usage progress').getAttribute('value'),'70');
+        await p.click('#nav-tab-mbox-aliases');
+        await p.selectOption('#alias_table_filter select','example.org');
+        await p.fill('#alias_table_filter input','invoices');
+        await p.waitForFunction(()=>document.querySelectorAll('#alias_table tbody .mc-status').length===1);
+        assert.match(await p.innerText('#alias_table tbody'),/invoices@example.org/);
         const showMailboxes = async()=>{
           if (!await p.locator('#tab-mailboxes').isVisible()) {
             await p.click('[data-bs-target="#tab-mailboxes"]');
@@ -201,6 +271,7 @@ async function test(browser) {
           await p.waitForSelector('#mailbox_table tbody [data-id="mailbox"]');
         };
         await showMailboxes();
+        await testMailboxTable(p);
         for (let i=0;i<2;i++) {
           await p.locator('[data-bs-target="#addMailboxModal"]:visible').first().click();
           await p.waitForSelector('#addMailboxModal.show');
@@ -226,6 +297,7 @@ async function test(browser) {
           await p.locator('a[href="/mailbox"]:visible').filter({hasText:'←'}).first().click();
           await showMailboxes();
         }
+        await testRowConfirmation(p);
       }
     }
     if (view === 'admin') {
@@ -275,6 +347,7 @@ async function test(browser) {
     }
     if (view === 'queue') {
       await p.waitForSelector('#queuetable tbody [name="multi_select"]:visible');
+      assert.equal(await p.locator('#queuetable .mc-status.mc-restricted').first().textContent(),'deferred');
       assert.equal(await p.locator('.mc-queue-tools .btn-group #super_delete').count(),0);
       await p.click('#super_delete');
       await p.click('#action-review .btn-secondary');

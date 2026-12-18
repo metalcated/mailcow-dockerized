@@ -61,7 +61,7 @@
         if (!edit) continue;
         row.name = edit.name;
         row.quota = edit.quota*1048576;
-        row.percent_in_use = row.quota ? Math.min(100,Math.round(row.quota_used/row.quota*100)) : 0;
+        row.percent_in_use = row.quota ? Math.round(row.quota_used/row.quota*100) : '- ';
       }
       return JSON.stringify(table);
     };
