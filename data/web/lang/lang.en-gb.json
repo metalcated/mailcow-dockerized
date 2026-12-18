@@ -531,6 +531,8 @@
         "chart_this_server": "Chart (this server)",
         "containers_info": "Container information",
         "container_running": "Running",
+        "stats_stale": "Data unavailable. Retrying...",
+        "last_sample": "Last sample",
         "container_disabled": "Container stopped or disabled",
         "container_stopped": "Stopped",
         "cores": "Cores",
@@ -740,6 +742,7 @@
         "restart_container": "Restart container",
         "restart_container_info": "<b>Important:</b> A graceful restart may take a while to complete, please wait for it to finish.",
         "restart_now": "Restart now",
+        "restart_unknown": "Restart status unknown. Check the service before retrying.",
         "restarting_container": "Restarting container, this may take a while"
     },
     "header": {

@@ -270,38 +270,51 @@ $(document).ready(function() {
   });
   // Textarea line numbers
   $(".textarea-code").numberedtextarea({allowTabChar: true});
-  // trigger container restart
-  $('#RestartContainer').on('show.bs.modal', function(e) {
-    var container = $(e.relatedTarget).data('container');
-    $('#containerName').text(container);
-    $('#triggerRestartContainer').click(function(){
-      $(this).prop("disabled",true);
-      $(this).html('<div class="spinner-border text-white" role="status"><span class="visually-hidden">Loading...</span></div>');
-      $('#statusTriggerRestartContainer').html(lang_footer.restarting_container);
-      $.ajax({
-        method: 'get',
-        url: '/inc/ajax/container_ctrl.php',
-        timeout: docker_timeout,
-        data: {
-        'service': container,
-        'action': 'restart'
-        }
-      })
-      .always( function (data, status) {
-        $('#statusTriggerRestartContainer').append(data);
-        var htmlResponse = $.parseHTML(data)
-        if ($(htmlResponse).find('span').hasClass('text-success')) {
-          $('#triggerRestartContainer').html('<i class="bi bi-check-lg"></i> ');
-          setTimeout(function(){
-            $('#RestartContainer').modal('toggle');
-            window.location = window.location.href.split("#")[0];
-          }, 1200);
-        } else {
-          $('#triggerRestartContainer').html('<i class="bi bi-slash-lg"></i> ');
-        }
-      })
+  // Both the navigation shortcut and container rows share this dialog.
+  const restart = $('#RestartContainer');
+  const submit = $('#triggerRestartContainer');
+  const status = $('#statusTriggerRestartContainer');
+  let service = null;
+  let pending = false;
+  function setPending(value) {
+    pending = value;
+    submit.prop('disabled', pending || !service);
+    restart.find('[data-bs-dismiss]').prop('disabled', pending);
+  }
+  restart.on('show.bs.modal', function(e) {
+    service = $(e.relatedTarget).data('container');
+    $('#containerName').text(service || '');
+    status.empty();
+    setPending(false);
+  }).on('hide.bs.modal', function(e) {
+    if (pending) return e.preventDefault();
+    service = null;
+    setPending(false);
+  });
+  submit.on('click', function() {
+    if (pending || !service) return;
+    setPending(true);
+    status.text(lang_footer.restarting_container);
+    $.ajax({
+      url: '/inc/ajax/container_ctrl.php',
+      cache: false,
+      timeout: docker_timeout,
+      dataType: 'html',
+      data: {service, action: 'restart'}
+    }).done(function(html) {
+      const result = $('<div>').append($.parseHTML(html));
+      const success = result.find('span.text-success').length > 0;
+      status.text(result.find('span').first().text() || lang_footer.restart_unknown);
+      if (success) {
+        setTimeout(() => window.location.reload(), 1200);
+      } else {
+        setPending(false);
+      }
+    }).fail(function() {
+      status.text(lang_footer.restart_unknown);
+      setPending(false);
     });
-  })
+  });
 
   // Jquery Datatables, enable responsive plugin
   $.extend($.fn.dataTable.defaults, {

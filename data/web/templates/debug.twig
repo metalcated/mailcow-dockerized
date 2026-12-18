@@ -33,6 +33,7 @@
         <div class="card mb-4">
           <div class="card-header fs-5">
             <span>{{ ui_texts.title_name|raw }}</span>
+            <small id="host-sample"></small>
           </div>
           <div class="card-body">
             <div class="row">
@@ -173,7 +174,7 @@
                   <div class="col-md-6 col-sm-12 p-2">
                     <div class="list-group-item p-0">
                       <div class="d-flex p-2 list-group-header">
-                        <div>
+                        <div style="min-width:0;overflow-wrap:anywhere">
                           <span class="fw-bold">{{ container }}</span>
                           <span class="d-block d-md-inline">({{ container_info.Config.Image }})</span>
                           <small class="d-block">({{ lang.debug.started_on }} <span class="parse_date">{{ container_info.State.StartedAtHR }}</span>)</small>
@@ -192,12 +193,13 @@
                           {% endif %}
                         </div>
                         <div class="mt-auto ms-auto">
-                          <button class="btn btn-light" type="button" data-bs-toggle="collapse" data-bs-target="#{{ container }}Collapse" aria-expanded="false" aria-controls="{{ container }}Collapse">
+                          <button class="btn btn-light" type="button" aria-label="{{ lang.debug.containers_info }}: {{ container }}" data-bs-toggle="collapse" data-bs-target="#{{ container }}Collapse" aria-expanded="false" aria-controls="{{ container }}Collapse">
                             <i class="bi bi-caret-down-fill caret"></i>
                           </button>
                         </div>
                       </div>
                       <div class="collapse p-0 list-group-details container-details-collapse" id="{{ container }}Collapse" data-id="{{ container_info.Id }}">
+                        <small class="stats-sample"></small>
                         <div class="row p-2 pt-4">
                           <div class="mt-4 col-sm-12 col-md-6 d-flex flex-column">
                             <h6>Disk I/O</h6>

@@ -23,8 +23,7 @@ $(document).ready(function() {
     }
   });
 
-  // set update loop container list
-  containersToUpdate = {};
+  // Track only expanded service panels.
   // set default ChartJs Font Color
   Chart.defaults.color = '#999';
   // create host cpu and mem charts
@@ -75,6 +74,7 @@ $(document).ready(function() {
     });
   });
   update_container_stats();
+  update_stats();
 });
 jQuery(function($){
   if (localStorage.getItem("current_page") === null) {
@@ -1240,68 +1240,53 @@ jQuery(function($){
   onVisible("[id^=rspamd_donut]", () => rspamd_pie_graph());
 
 
-  // start polling host stats if tab is active
-  onVisible("[id^=tab-containers]", () => update_stats());
-  // start polling container stats if collapse is active
-  var containerElements = document.querySelectorAll(".container-details-collapse");
-  for (let i = 0; i < containerElements.length; i++){
-    new IntersectionObserver((entries, observer) => {
-      entries.forEach(entry => {
-        if(entry.intersectionRatio > 0) {
-
-          if (!containerElements[i].classList.contains("show")){
-            var container = containerElements[i].id.replace("Collapse", "");
-            var container_id = containerElements[i].getAttribute("data-id");
-
-            // check if chart exists or needs to be created
-            if (!Chart.getChart(container + "_DiskIOChart"))
-              createReadWriteChart(container + "_DiskIOChart", "Read", "Write");
-            if (!Chart.getChart(container + "_NetIOChart"))
-              createReadWriteChart(container + "_NetIOChart", "Recv", "Sent");
-
-            // add container to polling list
-            containersToUpdate[container] = {
-              id: container_id,
-              state: "idle"
-            }
-
-            // stop polling if collapse is closed
-            containerElements[i].addEventListener('hidden.bs.collapse', function () {
-              var diskIOCtx = Chart.getChart(container + "_DiskIOChart");
-              var netIOCtx = Chart.getChart(container + "_NetIOChart");
-
-              diskIOCtx.data.datasets[0].data = [];
-              diskIOCtx.data.datasets[1].data = [];
-              diskIOCtx.data.labels = [];
-              netIOCtx.data.datasets[0].data = [];
-              netIOCtx.data.datasets[1].data = [];
-              netIOCtx.data.labels = [];
-
-              diskIOCtx.update();
-              netIOCtx.update();
-
-              delete containersToUpdate[container];
-            });
-          }
-
-        }
-      });
-    }).observe(containerElements[i]);
-  }
+  $('button[data-bs-target="#tab-containers"]').on('shown.bs.tab', () => update_stats());
+  $('.container-details-collapse').on('shown.bs.collapse', function() {
+    const name = this.id.replace(/Collapse$/, '');
+    createReadWriteChart(name + "_DiskIOChart", "Read", "Write");
+    createReadWriteChart(name + "_NetIOChart", "Recv", "Sent");
+    containersToUpdate[name] = {id: this.dataset.id, state: 'idle'};
+    update_container_stats();
+  }).on('hidden.bs.collapse', function() {
+    const name = this.id.replace(/Collapse$/, '');
+    delete containersToUpdate[name];
+    ['_DiskIOChart', '_NetIOChart'].forEach(suffix => {
+      const chart = Chart.getChart(name + suffix);
+      if (chart) chart.destroy();
+      $('#' + name + suffix).addClass('d-none').prev().removeClass('d-none');
+    });
+    $(this).find('.stats-sample').empty();
+  });
 });
 
-
-// update system stats - every 5 seconds if system & container tab is active
-function update_stats(timeout=5){
-  if (!$('#tab-containers').hasClass('active')) {
-    // tab not active - dont fetch stats - run again in n seconds
-    return;
+const containersToUpdate = Object.create(null);
+let hostTimer, containerTimer, hostPending = false;
+async function getStats(path) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch('/api/v1/get/status/' + path, {cache:'no-cache', signal:controller.signal});
+    if (!response.ok) throw new Error('Status request failed');
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  window.fetch("/api/v1/get/status/host", {method:'GET',cache:'no-cache'}).then(function(response) {
-    return response.json();
-  }).then(function(data) {
-    console.log(data);
+function showSample(element, stale) {
+  if (!stale) element.data('sample', new Date().toLocaleTimeString());
+  const last = element.data('sample');
+  element.toggleClass('text-danger', stale).text(
+    (stale ? lang_debug.stats_stale + ' ' : '') + (last ? lang_debug.last_sample + ': ' + last : '')
+  );
+}
+
+function update_stats(timeout=5) {
+  clearTimeout(hostTimer);
+  if (hostPending || !$('#tab-containers').hasClass('active')) return;
+  hostPending = true;
+  getStats('host').then(function(data) {
+    if (!data || !data.memory || !data.cpu || !data.system_time) throw new Error('Missing host stats');
 
     if (data){
       // display table data
@@ -1311,7 +1296,7 @@ function update_stats(timeout=5){
       $("#host_cpu_usage").text(parseInt(data.cpu.usage).toString() + "%");
       $("#host_memory_total").text((data.memory.total / (1024 ** 3)).toFixed(2).toString() + "GB");
       $("#host_memory_usage").text(parseInt(data.memory.usage).toString() + "%");
-      $("#host_architecture").html(data.architecture);
+      $("#host_architecture").text(data.architecture);
       // update cpu and mem chart
       var cpu_chart = Chart.getChart("host_cpu_chart");
       var mem_chart = Chart.getChart("host_mem_chart");
@@ -1330,31 +1315,35 @@ function update_stats(timeout=5){
       mem_chart.update();
     }
 
-    // run again in n seconds
-    setTimeout(update_stats, timeout * 1000);
+    showSample($('#host-sample'), false);
+  }).catch(function() {
+    showSample($('#host-sample'), true);
+  }).finally(function() {
+    hostPending = false;
+    hostTimer = setTimeout(update_stats, timeout * 1000);
   });
 }
 // update specific container stats - every n (default 5s) seconds
 function update_container_stats(timeout=5){
+  clearTimeout(containerTimer);
 
   if ($('#tab-containers').hasClass('active')) {
     for (let container in containersToUpdate){
-      container_id = containersToUpdate[container].id;
+      const entry = containersToUpdate[container];
+      const element = $('#' + container + 'Collapse .stats-sample');
       // check if container update stats is already running
       if (containersToUpdate[container].state == "running")
         continue;
       containersToUpdate[container].state = "running";
 
 
-      window.fetch("/api/v1/get/status/container/" + container_id, {method:'GET',cache:'no-cache'}).then(function(response) {
-        return response.json();
-      }).then(function(data) {
+      getStats('container/' + entry.id).then(function(data) {
+        if (containersToUpdate[container] !== entry) return;
+        if (!Array.isArray(data) || !data.length) throw new Error('Missing container stats');
         var diskIOCtx = Chart.getChart(container + "_DiskIOChart");
         var netIOCtx = Chart.getChart(container + "_NetIOChart");
 
-        console.log(container);
-        console.log(data);
-        prev_stats = null;
+        let prev_stats = null;
         if (data.length >= 2){
           prev_stats = data[data.length -2];
 
@@ -1415,16 +1404,17 @@ function update_container_stats(timeout=5){
           addReadWriteChart(netIOCtx, diff_bytes_recv, diff_bytes_sent, "");
         }
 
-        // run again in n seconds
-        containersToUpdate[container].state = "idle";
-      }).catch(err => {
-        console.log(err);
+        showSample(element, false);
+      }).catch(() => {
+        if (containersToUpdate[container] === entry) showSample(element, true);
+      }).finally(() => {
+        entry.state = 'idle';
       });
     }
   }
 
   // run again in n seconds
-  setTimeout(update_container_stats, timeout * 1000);
+  containerTimer = setTimeout(update_container_stats, timeout * 1000);
 }
 // format hosts uptime seconds to readable string
 function formatUptime(seconds){
