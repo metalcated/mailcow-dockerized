@@ -117,11 +117,11 @@ if (window.CKEDITOR && typeof window.CKEDITOR.addCss === 'function') {
   }, true);
 })();
 
-// Default rendered message bodies to dark without persisting a mailbox preference.
+// Start with the console palette, but keep the preview override local to this tab.
 (function() {
   'use strict';
 
-  var darkPreview = true;
+  var darkPreview = document.documentElement.dataset.mcTheme !== 'light';
   var refreshQueued = false;
 
   function updateToggle(button) {

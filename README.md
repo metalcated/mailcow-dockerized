@@ -43,7 +43,13 @@ offers **Light**, **Dark** and **Nordic Blue**. Use the arrow keys to switch
 when the control has focus. The browser remembers an explicit choice in a
 site-only `mc_theme` cookie. Existing Light and Dark preferences carry over;
 otherwise the console follows the system on page load. Nordic Blue uses the
-dark logo. This setting does not change SOGo.
+dark logo.
+
+SOGo reads the same choice when opened on the same hostname in the same
+browser. Reload an already-open SOGo tab after saving drafts to apply a new
+choice. The message preview starts light in Light and dark in Dark or Nordic
+Blue. Its own toggle changes only the preview, not the Mailcow preference or
+the contents of outgoing messages.
 
 The header and sign-in page share the site's logo settings. Set the normal
 logo, dark logo and browser icon under **System settings > Options > Customize**.

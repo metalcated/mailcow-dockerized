@@ -11,18 +11,21 @@ const css = path.join(config, 'theme-default.css');
 const image = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8')
   .match(/SOGO_IMAGE:-([^}]+)/)[1];
 const resources = '/usr/local/lib/GNUstep/SOGo/WebServerResources/';
+const assets = new Map();
 function asset(file) {
-  return execFileSync('docker', ['run', '--rm', '--network=none', '--pull=never',
-    '--entrypoint', 'cat', image, resources + file], { maxBuffer: 6000000 });
+  if (!assets.has(file)) assets.set(file, execFileSync('docker', ['run', '--rm', '--network=none', '--pull=never',
+    '--entrypoint', 'cat', image, resources + file], { maxBuffer: 6000000 }));
+  return assets.get(file);
 }
 
-async function generate(page) {
-  await page.setContent('<!doctype html><html><head></head><body></body></html>');
-  await page.evaluate(() => { window.DebugEnabled = true; });
+async function generate(page, debug = true) {
+  if (debug) await page.setContent('<!doctype html><html><head></head><body></body></html>');
+  await page.evaluate(enabled => { window.DebugEnabled = enabled; }, debug);
   for (const source of ['vendor/angular', 'vendor/angular-animate', 'vendor/angular-aria',
     'vendor/angular-messages', 'vendor/angular-sanitize', 'vendor/angular-material',
     'Common/mdColors.app', 'Common/Common.app']) {
-    await page.addScriptTag({ content: asset('js/' + source + '.js').toString() });
+    const suffix = !debug && source.startsWith('vendor/') ? '.min.js' : '.js';
+    await page.addScriptTag({ content: asset('js/' + source + suffix).toString() });
   }
   await page.addScriptTag({ path: path.join(config, 'custom-theme.js') });
   return page.evaluate(() => {
@@ -34,7 +37,7 @@ async function generate(page) {
 
 async function transitions(page) {
   // Use the running mdColors stylesheet: SOGo adds foreground rules after the theme loads.
-  await page.addStyleTag({ content: asset('css/styles.css').toString() });
+  if (await page.evaluate(() => window.DebugEnabled)) await page.addStyleTag({ content: asset('css/styles.css').toString() });
   const states = await page.evaluate(() => {
     const accent = 'md-default-theme md-accent md-hue-1 md-fg';
     const overlay = document.createElement('div');
@@ -91,15 +94,16 @@ async function transitions(page) {
   }
   for (const [state, background, ...colors] of states) {
     for (const color of colors) {
-      const ratio = (luminance(color) + 0.05) / (luminance(background) + 0.05);
+      const relative = (luminance(color) + 0.05) / (luminance(background) + 0.05);
+      const ratio = Math.max(relative, 1 / relative);
       assert.ok(ratio >= 4.5, `${state}: ${color} on ${background} gives ${ratio.toFixed(2)}:1`);
     }
   }
   console.log('Login, send, error, notification, confirmation dialog and flagged mail contrast passed.');
 }
 
-async function compose(page) {
-  await page.setContent(`<!doctype html><body class="md-default-theme">
+async function compose(page, mode = 'dark') {
+  const markup = `
     <md-dialog class="sg-mail-editor md-default-theme md-transition-in" id="mailEditor" style="padding:16px;width:640px;max-width:100%">
       <div class="pseudo-input-container"><label class="pseudo-input-label">To</label>
         <md-chips><md-chip class="md-chip md-default-theme" style="display:inline-block;padding:6px 12px;border-radius:16px">
@@ -114,9 +118,15 @@ async function compose(page) {
       </md-input-container>
     </md-dialog>
     <div id="detailView"><div class="mailer_mailcontent"><div class="sg-mail-part">Preview</div></div></div>
-  </body>`);
-  await page.addStyleTag({ content: asset('css/styles.css').toString() });
-  await page.addStyleTag({ path: css });
+  `;
+  await page.evaluate(html => {
+    document.body.className = 'md-default-theme';
+    document.body.innerHTML = html;
+  }, markup);
+  if (mode === 'dark') {
+    await page.addStyleTag({ path: css });
+    await page.addStyleTag({ content: asset('css/styles.css').toString() });
+  }
   await page.addStyleTag({ content: `@font-face {font-family:"Material Icons";src:url(data:font/woff2;base64,${asset('fonts/MaterialIcons-Regular.woff2').toString('base64')})}
     @font-face {font-family:"Fira Sans";src:url(data:font/woff;base64,${asset('fonts/FiraSans-Regular.woff').toString('base64')})}` });
   await page.addScriptTag({ content: asset('js/vendor/ckeditor/build/ckeditor.js').toString() });
@@ -137,18 +147,85 @@ async function compose(page) {
       icon: color('.ck-toolbar .ck-button')
     };
   });
-  assert.deepEqual(result, {
-    html: '<p>Testing <strong>email</strong> contrast</p>',
+  assert.equal(result.html, '<p>Testing <strong>email</strong> contrast</p>');
+  delete result.html;
+  if (mode === 'dark') assert.deepEqual(result, {
     dialog: 'rgb(48, 55, 62)', subject: 'rgb(241, 244, 246)',
     text: 'rgb(237, 241, 245)', background: 'rgb(37, 43, 49)', plain: 'rgb(237, 241, 245)',
     chip: 'rgb(245, 247, 250)', label: 'rgb(197, 205, 212)', toolbar: 'rgb(61, 71, 79)', icon: 'rgb(237, 241, 245)'
   });
+  else {
+    const blue = mode === 'nordic';
+    const ink = blue ? 'rgb(230, 240, 255)' : 'rgb(29, 40, 57)';
+    assert.deepEqual(result, {
+      dialog: blue ? 'rgb(21, 36, 59)' : 'rgb(255, 255, 255)', subject: ink, text: ink,
+      background: blue ? 'rgb(12, 22, 39)' : 'rgb(255, 255, 255)', plain: ink, chip: ink,
+      label: blue ? 'rgb(189, 210, 238)' : 'rgb(67, 86, 115)',
+      toolbar: blue ? 'rgb(30, 60, 100)' : 'rgb(232, 240, 255)', icon: ink
+    });
+  }
+  const initial = mode === 'light' ? 'light' : 'dark';
+  const opposite = mode === 'light' ? 'dark' : 'light';
+  assert.equal(await page.locator('#detailView.sg-' + initial + '-mail-preview').count(), 1);
   await page.locator('.sg-preview-theme-toggle').evaluate(b => b.click());
-  assert.equal(await page.locator('#detailView.sg-light-mail-preview').count(), 1);
+  assert.equal(await page.locator('#detailView.sg-' + opposite + '-mail-preview').count(), 1);
   await page.locator('.sg-preview-theme-toggle').evaluate(b => b.click());
-  assert.equal(await page.locator('#detailView.sg-dark-mail-preview').count(), 1);
-  if (process.env.SOGO_PREVIEWS) await page.locator('#mailEditor').screenshot({ path: path.join(process.env.SOGO_PREVIEWS, 'compose.png') });
+  assert.equal(await page.locator('#detailView.sg-' + initial + '-mail-preview').count(), 1);
+  if (process.env.SOGO_PREVIEWS) await page.locator('#mailEditor').screenshot({ path: path.join(process.env.SOGO_PREVIEWS, mode === 'dark' ? 'compose.png' : 'compose-' + mode + '.png') });
   console.log('Editor, recipient, toolbar, outgoing markup and preview toggles passed.');
+}
+
+// Reproduce UIxPageFrame's production CSS order and mdColors, not just the
+// offline debug-mode stylesheet generator. No real mailbox or network access.
+async function syncedThemes(browser) {
+  const host = 'https://mail.test';
+  for (const mode of ['nordic', 'light', 'dark']) {
+    const page = await browser.newPage({ colorScheme: mode === 'light' ? 'dark' : 'light' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.context().addCookies([{ name: 'mc_theme', value: mode, url: host, secure: true }]);
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/SOGo/') return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><link rel="stylesheet" href="/SOGo.woa/WebServerResources/css/theme-default.css?lm=1">' +
+        '<link rel="stylesheet" href="/SOGo.woa/WebServerResources/css/styles.css"><body></body>' });
+      if (url.pathname.endsWith('/theme-default.css')) return route.fulfill({ path: css });
+      if (url.pathname.endsWith('/styles.css')) return route.fulfill({ contentType: 'text/css', body: asset('css/styles.css') });
+      return route.abort();
+    });
+    await page.goto(host + '/SOGo/');
+    const generated = await generate(page, false);
+    assert.equal(await page.getAttribute('html', 'data-mc-theme'), mode);
+    assert.equal(await page.locator('link[href*="theme-default"]').evaluate(el => el.disabled), mode !== 'dark');
+    assert.equal(generated.length > 0, mode !== 'dark');
+    await transitions(page);
+    if (mode !== 'dark') {
+      const colors = await page.evaluate(() => {
+        document.body.innerHTML = `<main ui-view="login" class="md-default-theme md-bg md-background md-hue-1">
+          <md-content><div id="loginContent"><div class="sg-login md-bg md-accent md-default-theme">
+            <span class="md-label">Remember username</span></div></div></md-content></main>
+          <md-toolbar class="toolbar-main md-default-theme"></md-toolbar>
+          <md-content class="md-default-theme" id="messagesList">
+            <md-list-item class="sg-message-list-item md-default-theme md-bg md-accent md-hue-2">Selected</md-list-item>
+          </md-content>`;
+        const style = s => getComputedStyle(document.querySelector(s));
+        return ['main','#loginContent','.sg-login','.toolbar-main','#messagesList','.sg-message-list-item']
+          .map(s => style(s).backgroundColor).concat(style('.md-label').color, style('.sg-message-list-item').color);
+      });
+      assert.deepEqual(colors, mode === 'nordic' ? [
+        'rgb(12, 22, 39)', 'rgb(9, 28, 54)', 'rgb(21, 36, 59)', 'rgb(9, 28, 54)',
+        'rgb(12, 22, 39)', 'rgb(30, 60, 100)', 'rgb(230, 240, 255)', 'rgb(230, 240, 255)'
+      ] : [
+        'rgb(245, 247, 250)', 'rgb(250, 250, 250)', 'rgb(255, 255, 255)', 'rgb(21, 101, 192)',
+        'rgb(250, 250, 250)', 'rgb(214, 230, 252)', 'rgb(29, 40, 57)', 'rgb(29, 40, 57)'
+      ]);
+      await compose(page, mode);
+      assert.equal(await page.evaluate(() => document.cookie), 'mc_theme=' + mode);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log('Mailcow theme preference:', mode, 'passed.');
+  }
 }
 
 async function setupMailbox(page) {
@@ -412,8 +489,8 @@ async function disconnect(browser) {
 async function main() {
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
   try {
-    await disconnect(browser);
-    const page = await browser.newPage();
+    await syncedThemes(browser);
+    const page = await browser.newPage({ colorScheme: 'dark' });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => route.abort());
@@ -431,6 +508,7 @@ async function main() {
     await ui.route('**/*', route => route.abort());
     await compose(ui);
     await mailbox(ui);
+    await disconnect(browser);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
