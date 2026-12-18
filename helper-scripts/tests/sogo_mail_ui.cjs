@@ -175,6 +175,61 @@ async function compose(page, mode = 'dark') {
   console.log('Editor, recipient, toolbar, outgoing markup and preview toggles passed.');
 }
 
+async function nordicReadingPane(page) {
+  const part = page.locator('#detailView .sg-mail-part');
+  const toggle = page.locator('.sg-preview-theme-toggle');
+  const style = (selector, property) => page.locator('#detailView ' + selector)
+    .evaluate((el, prop) => getComputedStyle(el)[prop], property);
+  await part.evaluate(el => {
+    el.innerHTML = `<div class="SOGoHTMLMail-CSS-Delimiter mailer_htmlcontent">
+      <div style="background-color:white;color:#111">Confirmed.</div>
+      <p>On Wednesday, Morgan wrote:</p>
+      <blockquote><p>Testing again...</p>
+        <p>Alex &lt;<a href="mailto:alex@example.org"><span style="color:teal">alex@example.org</span></a>&gt; wrote:</p>
+        <blockquote><p style="color:black">Keep it rolling!</p></blockquote>
+      </blockquote><img alt="" width="1" height="1">
+    </div>`;
+  });
+  const original = await part.innerHTML();
+  assert.equal(await style('.sg-mail-part', 'backgroundColor'), 'rgb(21, 36, 59)');
+  assert.equal(await style('.sg-mail-part', 'filter'), 'none');
+  assert.equal(await style('img', 'filter'), 'none');
+  assert.equal(await style('.mailer_htmlcontent > div', 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await style('.mailer_htmlcontent > div', 'color'), 'rgb(230, 240, 255)');
+  assert.equal(await style('blockquote blockquote p', 'color'), 'rgb(189, 210, 238)');
+  assert.equal(await style('a span', 'color'), 'rgb(150, 196, 255)');
+  for (const width of [860, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await part.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth));
+    if (process.env.SOGO_PREVIEWS) await part.screenshot({
+      path: path.join(process.env.SOGO_PREVIEWS, 'nordic-reply-' + width + '.png')
+    });
+  }
+  await toggle.evaluate(b => b.click());
+  assert.equal(await style('a span', 'color'), 'rgb(0, 128, 128)');
+  await toggle.evaluate(b => b.click());
+  assert.equal(await style('a span', 'color'), 'rgb(150, 196, 255)');
+  assert.equal(await part.innerHTML(), original);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await style('.sg-mail-part', 'backgroundColor'), 'rgb(255, 255, 255)');
+  assert.equal(await style('blockquote blockquote p', 'color'), 'rgb(0, 0, 0)');
+  await page.emulateMedia({ media: 'screen' });
+  await part.evaluate(el => {
+    el.innerHTML = '<div class="mailer_plaincontent">Plain reply: <a href="mailto:test@example.org">' +
+      'long-address-'.repeat(4) + '@example.org</a></div>';
+  });
+  assert.equal(await style('.mailer_plaincontent', 'color'), 'rgb(230, 240, 255)');
+  assert.equal(await style('a', 'color'), 'rgb(150, 196, 255)');
+  assert.ok(await part.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.equal(await style('.sg-mail-part', 'filter'), 'none');
+  await part.evaluate(el => {
+    el.innerHTML = '<div class="mailer_htmlcontent"><table><tr><td style="color:navy">Receipt</td></tr></table></div>';
+  });
+  assert.equal(await style('td', 'color'), 'rgb(0, 0, 128)');
+  assert.match(await style('.sg-mail-part', 'filter'), /invert/);
+  console.log('Nordic HTML and plain replies, quotes, links, media, preview override and print passed.');
+}
+
 // Reproduce UIxPageFrame's production CSS order and mdColors, not just the
 // offline debug-mode stylesheet generator. No real mailbox or network access.
 async function syncedThemes(browser) {
@@ -220,6 +275,7 @@ async function syncedThemes(browser) {
         'rgb(250, 250, 250)', 'rgb(214, 230, 252)', 'rgb(29, 40, 57)', 'rgb(29, 40, 57)'
       ]);
       await compose(page, mode);
+      if (mode === 'nordic') await nordicReadingPane(page);
       assert.equal(await page.evaluate(() => document.cookie), 'mc_theme=' + mode);
     }
     assert.deepEqual(errors, []);
