@@ -27,6 +27,30 @@ migration and all three choices at sign-in, recovery and on the dashboard.
 The host-only `mc_theme` cookie stores only the appearance choice, not an
 identity. The previous UI at `1c8da169e` ignores it on rollback.
 
+### SOGo theme handoff
+
+On each full page load `data/conf/sogo/custom-theme.js` reads the same three
+`mc_theme` values as `base.twig`. No cookie means the system preference.
+Keep the cookie host-only. Opening a different hostname or browser does not
+share it. Do not force a refresh on a tab that may contain an unsaved draft.
+
+- Keep `js/theme.js` before `js/custom-sogo.js`. The latter takes the initial
+  preview mode from the page, and switching previews never changes the cookie.
+- SOGo 5.12.14 loads the precompiled Dark `css/theme-default.css` before
+  `css/styles.css`. Light and Nordic Blue use the packaged Angular Material
+  generator and disable only that precompiled sheet after generation. Keep
+  the Dark CSS in sync; do not compile a browser-specific palette into it.
+- On image updates, run `node helper-scripts/tests/sogo_mail_ui.cjs` with the
+  pinned image already local, Chrome and Playwright. Check the rendered login
+  form and each preference on desktop and mobile, then authenticated inbox,
+  flagged messages, composer, both preview directions and Disconnect.
+- The two scripts are single-file mounts copied to the shared web volume at
+  startup. After notice, recreate only SOGo with the existing Compose overlays.
+  Confirm Nginx serves the checkout hashes for both scripts and the compiled
+  CSS. Roll back this change by restoring the previous revision (`a5fb2eef3`)
+  on a recovery branch and repeating the SOGo-only recreation and checks.
+  No mailbox data or Mailcow preference needs to be restored.
+
 ### Management and security checks
 
 - The existing PHP routes, ACLs and CSRF-protected actions remain authoritative.
