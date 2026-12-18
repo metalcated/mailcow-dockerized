@@ -37,6 +37,7 @@ $(document).ready(function() {
     const id = this.id === 'mc-filter' ? '#tab-rspamd-history' : '#tab-watchdog-logs';
     const tab = document.querySelector('[data-bs-target="' + id + '"]');
     bootstrap.Tab.getOrCreateInstance(tab).show();
+    bootstrap.Tab.getOrCreateInstance(document.getElementById('nav-tab-logs')).show();
     window.scrollTo(0,0);
   });
   // Fetch only once per overview, never from the chart polling loop.

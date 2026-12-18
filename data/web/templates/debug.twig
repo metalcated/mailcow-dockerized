@@ -2,28 +2,10 @@
 
 {% block content %}
 <h1 class="mc-title">{{ lang.header.dashboard }}</h1>
+{% from 'console-tabs.twig' import tab %}
 <ul class="nav nav-tabs" role="tablist">
-  <li role="presentation" class="nav-item"><button class="nav-link active" data-bs-target="#tab-containers" aria-controls="tab-containers" role="tab" data-bs-toggle="tab">{{ lang.debug.system_containers }}</button></li>
-  <li class="nav-item dropdown">
-    <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#">{{ lang.debug.logs }}</a>
-    <ul class="dropdown-menu">
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.in_memory_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-postfix-logs" aria-selected="false" aria-controls="tab-postfix-logs" role="tab" data-bs-toggle="tab">Postfix</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-dovecot-logs" aria-selected="false" aria-controls="tab-dovecot-logs" role="tab" data-bs-toggle="tab">Dovecot</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-sogo-logs" aria-selected="false" aria-controls="tab-sogo-logs" role="tab" data-bs-toggle="tab">SOGo</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-netfilter-logs" aria-selected="false" aria-controls="tab-netfilter-logs" role="tab" data-bs-toggle="tab">Netfilter</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-autodiscover-logs" aria-selected="false" aria-controls="tab-autodiscover-logs" role="tab" data-bs-toggle="tab">Autodiscover</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-watchdog-logs" aria-selected="false" aria-controls="tab-watchdog-logs" role="tab" data-bs-toggle="tab">Watchdog</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-acme-logs" aria-selected="false" aria-controls="tab-acme-logs" role="tab" data-bs-toggle="tab">ACME</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-api-logs" aria-selected="false" aria-controls="tab-api-logs" role="tab" data-bs-toggle="tab">API</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-api-rl" aria-selected="false" aria-controls="tab-api-rl" role="tab" data-bs-toggle="tab">Ratelimits</button></li>
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.external_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-rspamd-history" aria-selected="false" aria-controls="tab-rspamd-history" role="tab" data-bs-toggle="tab">Rspamd</button></li>
-      <li role="presentation"><span class="dropdown-header fs-6">{{ lang.debug.static_logs }}</span></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-ui" aria-selected="false" aria-controls="tab-ui" role="tab" data-bs-toggle="tab">Mailcow UI</button></li>
-      <li role="presentation"><button class="dropdown-item" data-bs-target="#tab-sasl" aria-selected="false" aria-controls="tab-sasl" role="tab" data-bs-toggle="tab">SASL</button></li>
-    </ul>
-  </li>
+  {{ tab('tab-containers', lang.debug.system_containers, true) }}
+  {{ tab('tab-logs', lang.debug.logs) }}
 </ul>
 
 <div class="row">
@@ -264,7 +246,23 @@
         </section>
       </div>
 
-      <div role="tabpanel" class="tab-pane" id="tab-postfix-logs">
+      <div role="tabpanel" class="tab-pane" id="tab-logs" aria-labelledby="nav-tab-logs">
+        <ul class="nav nav-tabs mc-log-tabs" role="tablist" aria-label="{{ lang.debug.logs }}">
+          {{ tab('tab-postfix-logs', 'Postfix', true, lang.debug.in_memory_logs) }}
+          {{ tab('tab-dovecot-logs', 'Dovecot', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-sogo-logs', 'SOGo', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-netfilter-logs', 'Netfilter', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-autodiscover-logs', 'Autodiscover', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-watchdog-logs', 'Watchdog', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-acme-logs', 'ACME', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-api-logs', 'API', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-api-rl', 'Ratelimits', false, lang.debug.in_memory_logs) }}
+          {{ tab('tab-rspamd-history', 'Rspamd', false, lang.debug.external_logs) }}
+          {{ tab('tab-ui', 'Mailcow UI', false, lang.debug.static_logs) }}
+          {{ tab('tab-sasl', 'SASL', false, lang.debug.static_logs) }}
+        </ul>
+        <div class="tab-content">
+      <div role="tabpanel" class="tab-pane active" id="tab-postfix-logs">
         <div class="debug-log-info">{{ lang.debug.log_info|format(log_lines+1)|raw }}</div>
         <div class="card">
           <div class="card-header d-flex align-items-center fs-5">
@@ -546,6 +544,8 @@
         </div>
       </div>
 
+        </div> <!-- /log panels -->
+      </div> <!-- /tab-logs -->
     </div> <!-- /tab-content -->
   </div> <!-- /col-md-12 -->
 </div> <!-- /row -->

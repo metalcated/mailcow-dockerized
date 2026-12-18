@@ -71,6 +71,20 @@ async function render(browser, view, role='admin', width=1360, dark=false, logo=
   return {page,calls,errors};
 }
 
+async function stableHover(page,selector,anchor) {
+  const target = page.locator(selector).first();
+  await page.mouse.move(0,0);
+  await target.scrollIntoViewIfNeeded();
+  const bounds = async()=>[await target.boundingBox(),await page.locator(anchor).boundingBox()];
+  const resting = await bounds();
+  await target.hover();
+  await page.waitForTimeout(250);
+  assert.deepEqual(await bounds(),resting,selector+' changed layout on hover');
+  await page.mouse.move(0,0);
+  await page.waitForTimeout(250);
+  assert.deepEqual(await bounds(),resting,selector+' changed layout on mouseout');
+}
+
 async function test(browser) {
   const {page,calls,errors} = await render(browser,'debug');
   await page.waitForSelector('#host-sample.text-danger');
@@ -105,9 +119,14 @@ async function test(browser) {
   assert.equal(await page.textContent('#recent-checks strong'),'100%');
   await page.click('#recent-checks button');
   await page.waitForSelector('#tab-watchdog-logs.active');
+  assert.ok(await page.isVisible('#tab-logs #tab-watchdog-logs'));
   await page.click('[data-bs-target="#tab-containers"]');
   await page.click('#mc-filter');
   await page.waitForSelector('#tab-rspamd-history.active');
+  assert.ok(await page.isVisible('#tab-logs #tab-rspamd-history'));
+  await page.click('#nav-tab-dovecot-logs');
+  await page.reload();
+  await page.waitForSelector('#tab-logs.active #tab-dovecot-logs.active');
   await page.click('[data-bs-target="#tab-containers"]');
   await page.waitForSelector('#tab-containers.active');
   assert.deepEqual(errors,[]);
@@ -128,11 +147,21 @@ async function test(browser) {
     assert.deepEqual(errors,[]);
     await p.close();
   }
-  const views=[['admin','admin',1250],['mailbox','admin',1280],['mailbox','domainadmin',390],
+  const views=[['admin','admin',1250],['mailbox','admin',1280],['mailbox','domainadmin',390],['user','user',1200],
     ['queue','admin',390],['quarantine','user',375],['user','user',390],['domainadmin','domainadmin',390],
     ['reset-password','',375],['debug','admin',390]];
   for (const [view,role,width] of views) {
     const {page:p,errors} = await render(browser,view,role,width,true);
+    assert.equal(await p.locator('.nav-tabs .dropdown-toggle').count(),0);
+    if (view==='user' && width>=768) {
+      const tabs = p.locator('#user-content > .nav-tabs [role=tab]');
+      assert.deepEqual(await tabs.allTextContents(),['General','Details','Settings']);
+      for (const id of ['tab-user-details','tab-user-settings','tab-user-auth']) {
+        await p.click('#nav-'+id);
+        await p.waitForSelector('#'+id+'.show.active');
+        assert.equal(await p.getAttribute('#user-content > .nav-tabs .active','aria-controls'),id);
+      }
+    }
     if (role) {
       assert.equal(await p.locator('#mc-nav [href="/admin"]').count(),role === 'admin' ? 1 : 0);
       assert.equal(await p.locator('#mc-nav [href="/mailbox"]').count(),role === 'user' ? 0 : 1);
@@ -148,15 +177,25 @@ async function test(browser) {
       assert.equal(await p.locator('#tab-tls-policy').count(),role === 'admin' ? 1 : 0);
       assert.equal(await p.locator('#tab-mailboxes').count(),1);
       if (role === 'domainadmin') {
+        assert.equal(await p.locator('#mail-content > .nav-tabs [aria-controls^=tab-templates]').count(),0);
         assert.equal(await p.locator('[data-bs-target="#collapse-tab-bcc-filters"]:visible').count(),0);
         await p.click('[data-bs-target="#collapse-tab-mailboxes"]');
         await p.waitForSelector('#collapse-tab-mailboxes.show');
         await p.waitForSelector('#mailbox_table tbody [data-id=mailbox]');
       }
       if (role === 'admin') {
+        await p.waitForSelector('#domain_table tbody [data-id=domain]');
+        for (const selector of ['#nav-tab-syncjobs','#tab-domains .refresh_table:visible',
+          '#tab-domains .mass-actions-mailbox .dropdown-toggle:visible','#domain_table_wrapper .page-item.active .page-link']) {
+          await stableHover(p,selector,'#domain_table');
+        }
+        const tabStyle = await p.locator('#nav-tab-domains').evaluate(el=>{
+          const s=getComputedStyle(el);
+          return [s.textDecorationLine,s.borderBottomWidth,parseFloat(s.borderRadius)>0];
+        });
+        assert.deepEqual(tabStyle,['none','0px',true]);
         const showMailboxes = async()=>{
           if (!await p.locator('#tab-mailboxes').isVisible()) {
-            await p.click('#mail-content .nav-tabs .dropdown:nth-child(2) > a');
             await p.click('[data-bs-target="#tab-mailboxes"]');
           }
           await p.waitForSelector('#mailbox_table tbody [data-id="mailbox"]');
@@ -205,7 +244,6 @@ async function test(browser) {
       await p.click('form:has(input[name=unset_fido2_key]) [data-review-key]');
       await p.click('#action-review .btn-danger');
       assert.deepEqual(await p.evaluate(()=>window.keyForms),[{unset_fido2_key:'fixture',csrf_token:'fixture-csrf'}]);
-      await p.click('#admin-content .nav-tabs .dropdown:nth-child(2) > a');
       await p.click('[data-bs-target="#tab-config-customize"]');
       await p.waitForSelector('#main_logo_preview');
       await p.waitForFunction(()=>document.querySelector('#site_icon_preview').naturalWidth > 0);

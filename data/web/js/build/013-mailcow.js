@@ -151,10 +151,17 @@ $(document).ready(function() {
           key += ':' + id;
         }
         var lastTab = localStorage.getItem(key);
-        if (lastTab) {
-          $('[data-bs-target="#' + lastTab + '"]').click();
-          var tab = $('[id^="' + lastTab + '"]');
-          $(tab).find('.card-body.collapse:first').collapse('show');
+        if (!lastTab) return;
+        const trigger = Array.from(elem.querySelectorAll('button[data-bs-toggle="tab"]'))
+          .find(button => button.dataset.bsTarget === '#' + lastTab);
+        if (trigger) {
+          const parent = elem.closest('.tab-pane');
+          if (parent) {
+            const outer = document.getElementById('nav-' + parent.id);
+            if (outer) bootstrap.Tab.getOrCreateInstance(outer).show();
+          }
+          trigger.click();
+          $(document.getElementById(lastTab)).find('.card-body.collapse:first').collapse('show');
         }
       });
   })();

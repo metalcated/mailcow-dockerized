@@ -3,42 +3,20 @@
 {% block content %}
 <h1 class="mc-title">{{ lang.header.mail_settings }}</h1>
 <div id="mail-content" class="responsive-tabs">
+{% from 'console-tabs.twig' import tab %}
   <ul class="nav nav-tabs" role="tablist">
+    {{ tab('tab-domains', lang.mailbox.domains, true) }}
+    {{ tab('tab-mailboxes', lang.mailbox.mailboxes) }}
+    {{ tab('tab-resources', lang.mailbox.resources) }}
+    {{ tab('tab-mbox-aliases', lang.mailbox.aliases) }}
+    {{ tab('tab-domain-aliases', lang.mailbox.domain_aliases) }}
+    {{ tab('tab-syncjobs', lang.mailbox.sync_jobs) }}
+    {{ tab('tab-filters', lang.mailbox.filters) }}
+    {{ tab('tab-bcc', lang.mailbox.address_rewriting) }}
     {% if mailcow_cc_role == 'admin' %}
-    <li class="nav-item dropdown" role="presentation">
-      <a class="nav-link dropdown-toggle active" data-bs-toggle="dropdown" href="#">{{ lang.mailbox.domains }}</a>
-      <ul class="dropdown-menu">
-        <li><button class="dropdown-item" aria-selected="false" aria-controls="tab-domains" role="tab" data-bs-toggle="tab" data-bs-target="#tab-domains">{{ lang.mailbox.domains }}</button></li>
-        <li><button class="dropdown-item" aria-selected="false" aria-controls="tab-templates-domains" role="tab" data-bs-toggle="tab" data-bs-target="#tab-templates-domains">{{ lang.mailbox.templates }}</button></li>
-      </ul>
-    </li>
-    {% else %}
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-controls="tab-domains" role="tab" data-bs-toggle="tab" data-bs-target="#tab-domains">{{ lang.mailbox.domains }}</button></li>
-    {% endif %}
-    {% if mailcow_cc_role == 'admin' %}
-    <li class="nav-item dropdown" role="presentation">
-      <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#">{{ lang.mailbox.mailboxes }}</a>
-      <ul class="dropdown-menu">
-        <li><button class="dropdown-item" aria-selected="false" aria-controls="tab-mailboxes" role="tab" data-bs-toggle="tab" data-bs-target="#tab-mailboxes">{{ lang.mailbox.mailboxes }}</button></li>
-        <li><button class="dropdown-item" aria-selected="false" aria-controls="tab-templates-mbox" role="tab" data-bs-toggle="tab" data-bs-target="#tab-templates-mbox">{{ lang.mailbox.templates }}</button></li>
-      </ul>
-    </li>
-    {% else %}
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-controls="tab-mailboxes" role="tab" data-bs-toggle="tab" data-bs-target="#tab-mailboxes">{{ lang.mailbox.mailboxes }}</button></li>
-    {% endif %}
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-controls="tab-resources" role="tab" data-bs-toggle="tab" data-bs-target="#tab-resources">{{ lang.mailbox.resources }}</button></li>
-    <li class="nav-item dropdown">
-      <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#">{{ lang.mailbox.aliases }}</a>
-      <ul class="dropdown-menu">
-        <li role="presentation"><button class="dropdown-item" aria-selected="false" aria-controls="tab-mbox-aliases" role="tab" data-bs-toggle="tab" data-bs-target="#tab-mbox-aliases">{{ lang.mailbox.aliases }}</button></li>
-        <li role="presentation"><button class="dropdown-item" aria-selected="false" aria-controls="tab-domain-aliases" role="tab" data-bs-toggle="tab" data-bs-target="#tab-domain-aliases">{{ lang.mailbox.domain_aliases }}</button></li>
-      </ul>
-    </li>
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-selected="false" aria-controls="tab-syncjobs" role="tab" data-bs-toggle="tab" data-bs-target="#tab-syncjobs">{{ lang.mailbox.sync_jobs }}</button></li>
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-selected="false" aria-controls="tab-filters" role="tab" data-bs-toggle="tab" data-bs-target="#tab-filters">{{ lang.mailbox.filters }}</button></li>
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-selected="false" aria-controls="tab-bcc" role="tab" data-bs-toggle="tab" data-bs-target="#tab-bcc">{{ lang.mailbox.address_rewriting }}</button></li>
-    {% if mailcow_cc_role == 'admin' %}
-    <li class="nav-item" role="presentation"><button class="nav-link" aria-selected="false" aria-controls="tab-tls-policy" role="tab" data-bs-toggle="tab" data-bs-target="#tab-tls-policy">{{ lang.mailbox.tls_policy_maps }}</button></li>
+      {{ tab('tab-tls-policy', lang.mailbox.tls_policy_maps) }}
+      {{ tab('tab-templates-domains', lang.mailbox.domain_templates) }}
+      {{ tab('tab-templates-mbox', lang.mailbox.mailbox_templates) }}
     {% endif %}
   </ul>
 
