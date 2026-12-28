@@ -29,6 +29,10 @@ Postfix, database schema, proxy, routing, and autodiscover changes are treated a
 
 This process does not imply that `legacy` automatically contains every upstream change or fixes every published CVE. Security changes are reviewed and tracked individually, and compatibility-sensitive changes remain pending until they can be validated without breaking the production mail workflow.
 
+Use the [security backport tracker](helper-scripts/maintenance/security-backports.md)
+to match upstream advisories to fork commits and verification steps. An upstream
+tag alone cannot establish the patch status of this installation.
+
 [Administrator IP access](helper-scripts/admin-ip-access.md) limits management
 accounts to trusted networks while keeping mailbox self-service and SOGo public.
 
