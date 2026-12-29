@@ -1,4 +1,4 @@
-"""Dovecot 2.3.21.1-6 adapter. Only generate files in the container layer."""
+"""Dovecot 2.3.21.1-7 adapter. Only generate files in the container layer."""
 
 from hashlib import sha256
 import os
@@ -23,7 +23,7 @@ def install(path, body):
 
 
 def prepare():
-    entry = pinned("/docker-entrypoint.sh", "98685fbfda833394f150a645f6bf93ae079010d58074e6f2825ba6972df629ab")
+    entry = pinned("/docker-entrypoint.sh", "0321f8307cb0c2fe227beda49c114574265dcaf86dbf30663aa8602940e93a98")
     runner = pinned("/usr/local/bin/imapsync_runner.py", "80d696a7d85538c1a978ad1de51e8cc35baeb47ab5aa56c0f6997863b144051c")
     # Keep the candidate's quota, paths and active states. The legacy DB has no ACL groups.
     start = entry.index(", (SELECT GROUP_CONCAT(CONCAT('mcg_'")

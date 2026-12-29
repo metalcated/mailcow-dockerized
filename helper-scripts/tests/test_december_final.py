@@ -17,7 +17,7 @@ DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-2@sha256:4b351795c1e08f52c6ea5de23054fb
 POST = "ghcr.io/mailcow/postfix:1.80@sha256:42d375c15eab3230f9c1f0f96698d7dc621dea6fe1bbb78293172f1ed312aad5"
 ACME = "ghcr.io/mailcow/acme:1.92@sha256:72e91064e311998d91246a656e4cc36a4e6fdb89e13434fd0d53ba090d892068"
 NET = "ghcr.io/mailcow/netfilter:1.64@sha256:a6c7f44c10c5edf01afa1bb155d1d42e2b04f81284a738a2d5643c834c33a143"
-NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-6@sha256:e20a63a072150b73737d484f9abd4d2ae0dbc47c3a2dc99b0dc9774dce2dd503"
+NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-7@sha256:c9e0cead4503801c1364f22bd9e9bd06359b6a1176280f8430da49ab3503f344"
 NEW_POST = "ghcr.io/mailcow/postfix:3.10.13-2@sha256:e09eb576c58bbb88d577192904275266d3f7520feed39811700991ade95e96ec"
 TLS = "ghcr.io/mailcow/postfix-tlspol:1.14.5@sha256:c5a1f0ddf348bcd74f5ef7049b1f005fe440e9e83a48ae0e90d7b27637dea209"
 NEW_ACME = "ghcr.io/mailcow/acme:2.00@sha256:60bb2831604cd8f2c959673658df79d35d3bf675eb2709c611617aefcabe46e3"
@@ -155,6 +155,8 @@ class MailDatabase(unittest.TestCase):
                 printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/curl
                 chmod 755 /usr/local/bin/dig /usr/local/bin/curl
                 timeout 90 python3 /opt/legacy-dovecot.py /bin/true
+                grep -Fq 'allow_nets=127.0.0.1/32,::1/128,172.22.1.248/32' /etc/dovecot/dovecot-master.passwd
+                test "$(wc -l < /etc/dovecot/dovecot-master.passwd)" -eq 1
                 doveconf -n >/dev/null
                 if grep -q mailbox_group /etc/dovecot/sql/dovecot-dict-sql-userdb.conf; then exit 1; fi
                 cmp /expected /usr/local/bin/trim_logs.sh

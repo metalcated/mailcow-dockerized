@@ -1,6 +1,6 @@
 services:
   dovecot-mailcow:
-    image: ${DOVECOT_COMPAT_IMAGE:-ghcr.io/mailcow/dovecot:2.3.21.1-6@sha256:e20a63a072150b73737d484f9abd4d2ae0dbc47c3a2dc99b0dc9774dce2dd503}
+    image: ${DOVECOT_COMPAT_IMAGE:-ghcr.io/mailcow/dovecot:2.3.21.1-7@sha256:c9e0cead4503801c1364f22bd9e9bd06359b6a1176280f8430da49ab3503f344}
     environment:
       DB_VERSION: "20112024_1105"
       IPV6_NETWORK: ${IPV6_NETWORK:-fd4d:6169:6c63:6f77::/64}
