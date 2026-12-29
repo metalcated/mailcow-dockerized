@@ -21,7 +21,7 @@ NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-7@sha256:c9e0cead4503801c1364f22bd9
 NEW_POST = "ghcr.io/mailcow/postfix:3.10.13-2@sha256:e09eb576c58bbb88d577192904275266d3f7520feed39811700991ade95e96ec"
 TLS = "ghcr.io/mailcow/postfix-tlspol:1.14.5@sha256:c5a1f0ddf348bcd74f5ef7049b1f005fe440e9e83a48ae0e90d7b27637dea209"
 NEW_ACME = "ghcr.io/mailcow/acme:2.00@sha256:60bb2831604cd8f2c959673658df79d35d3bf675eb2709c611617aefcabe46e3"
-NEW_NET = "ghcr.io/mailcow/netfilter:1.67@sha256:0a43e9918bff57da13788abe1d69693f77e5e46dfaff2667d97300a1d2aa9d22"
+NEW_NET = "ghcr.io/mailcow/netfilter:1.68@sha256:65e723da4b1ec3d2b9a2ad828947ceec0694725b9d9c3bb0d05c4e2543fcea92"
 
 ENABLED = os.getenv("MAILCOW_TEST_DECEMBER_RUNTIME") == "1"
 FIXTURES = ROOT / "helper-scripts/tests"
