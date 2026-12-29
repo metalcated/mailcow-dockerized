@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import time
 import unittest
@@ -111,6 +112,33 @@ class PhpWebHandoff(unittest.TestCase):
         self.assertEqual(lookup("skip.test"), empty)
         self.assertEqual(lookup("bad.test"), empty)
 
+    def session_controls(self):
+        page = self.request("admin.php")
+        token = re.search(r"var csrf_token = '([a-f0-9]{64})'", page).group(1)
+        path = "json_api.php?query=get/quarantine/1"
+        def status(path, *args, jar="fixture"):
+            return self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}", *args, jar=jar)
+
+        self.assertEqual(status("admin.php", "-X", "POST"), "403")
+        self.assertEqual(status(path, "-H", "Content-Type: application/json", "-d", "{}"), "403")
+        self.assertEqual(status("index.php", "-d", "logout=1"), "403")
+        for _ in range(2):
+            self.assertEqual(status("admin.php", "-H", "X-CSRF-Token: " + token, "-X", "POST"), "200")
+        self.assertEqual(status("admin.php", "-d", "csrf_token=" + token), "200")
+        self.sql("""
+          REPLACE INTO api (api_key, allow_from, skip_ip_check, access) VALUES ('fixture-ro','',1,'ro');
+          REPLACE INTO quarantine (id, qid, rcpt, msg) VALUES (1,'TESTQUEUE','box@one.test','fixture body');
+        """)
+        header = ("-H", "X-API-Key: fixture-ro")
+        for url in (path, "json_api.php?query=get/quarantine/all"):
+            result = json.loads(self.request(url, *header, jar="key"))
+            row = result[0] if isinstance(result, list) else result
+            self.assertEqual(int(row["id"]), 1)
+            self.assertFalse({"qid", "qhash", "msg"}.intersection(row))
+        self.assertEqual(status("admin.php", jar="key"), "302")
+        self.assertEqual(status("admin.php", *header, jar="key"), "403")
+        self.assertEqual(json.loads(self.request(path))["qid"], "TESTQUEUE")
+
     def test_upgrade_rollback_and_retry(self):
         # Leave the same MariaDB and Redis running throughout, as in production.
         for index, image in enumerate((LEGACY_IMAGE, PHP85_IMAGE, LEGACY_IMAGE, PHP85_IMAGE)):
@@ -131,6 +159,14 @@ class PhpWebHandoff(unittest.TestCase):
             run("docker", "exec", php, "php", "/web/inc/init_db.inc.php")
             self.assertEqual(self.sql("SELECT version FROM versions WHERE application='db_schema'"),
                              "20112024_1105")
+            # Container startup and DB initialization do not imply FastCGI readiness.
+            for _ in range(20):
+                status = self.request("index.php", "--no-fail", "-o", "/dev/null",
+                                      "-w", "%{http_code}", jar="readiness")
+                if status != "502":
+                    break
+                time.sleep(.5)
+            self.assertEqual(status, "200", f"Login endpoint unavailable at step {index}")
             if index == 0:
                 password = run("docker", "exec", php, "php", "-r",
                                "echo password_hash('fixture-only', PASSWORD_BCRYPT);")
@@ -147,6 +183,7 @@ class PhpWebHandoff(unittest.TestCase):
                                               jar=jar), "200")
             self.footer()
             self.disconnect()
+            self.session_controls()
             response = self.request("admin.php", "-w", "%{http_code}")
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
             self.assertTrue('id="admin-content"' in response, "Missing admin page")

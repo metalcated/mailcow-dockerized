@@ -356,7 +356,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
         signature : cred.response.signature ? arrayBufferToBase64(cred.response.signature) : null
       };
     }).then(JSON.stringify).then(function(AuthenticatorAttestationResponse) {
-      return window.fetch("/api/v1/process/fido2-args", {method:'POST', body: AuthenticatorAttestationResponse, cache:'no-cache'});
+      return window.fetch("/api/v1/process/fido2-args", {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':'{{ csrf_token }}'}, body: AuthenticatorAttestationResponse, cache:'no-cache'});
     }).then(function(response) {
       return response.json();
     }).then(function(json) {
@@ -407,7 +407,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
         attestationObject: cred.response.attestationObject ? arrayBufferToBase64(cred.response.attestationObject) : null
       };
     }).then(JSON.stringify).then(function(AuthenticatorAttestationResponse) {
-      return window.fetch("/api/v1/add/fido2-registration", {method:'POST', body: AuthenticatorAttestationResponse, cache:'no-cache'});
+      return window.fetch("/api/v1/add/fido2-registration", {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':'{{ csrf_token }}'}, body: AuthenticatorAttestationResponse, cache:'no-cache'});
     }).then(function(response) {
       return response.json();
     }).then(function(json) {
@@ -475,7 +475,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
                 };
             }).then(JSON.stringify).then(AuthenticatorAttestationResponse => {
                 // send request
-                return window.fetch("/api/v1/add/webauthn-tfa-registration", {method:'POST', body: AuthenticatorAttestationResponse, cache:'no-cache'});
+                return window.fetch("/api/v1/add/webauthn-tfa-registration", {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':'{{ csrf_token }}'}, body: AuthenticatorAttestationResponse, cache:'no-cache'});
             }).then(response => {
                 return response.json();
             }).then(json => {
@@ -508,7 +508,7 @@ function recursiveBase64StrToArrayBuffer(obj) {
   {% endif %}
 
   // CSRF
-  $('<input type="hidden" value="{{ csrf_token }}">').attr('name', 'csrf_token').appendTo('form');
+  $('<input type="hidden" value="{{ csrf_token }}">').attr('name', 'csrf_token').appendTo('form[method="post" i]');
   if (sessionStorage.scrollTop != "undefined") {
     $(window).scrollTop(sessionStorage.scrollTop);
   }
