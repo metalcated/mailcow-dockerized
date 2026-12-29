@@ -24,15 +24,25 @@ class FilesystemLoader implements LoaderInterface
     /** Identifier of the main namespace. */
     public const MAIN_NAMESPACE = '__main__';
 
+    private const MAX_CACHED_KEYS = 10000;
+
+    /**
+     * @var array<string, list<string>>
+     */
     protected $paths = [];
     protected $cache = [];
     protected $errorCache = [];
 
+    /**
+     * @var array<string, string>
+     */
+    private $cacheKeyCache = [];
+
     private $rootPath;
 
     /**
-     * @param string|array $paths    A path or an array of paths where to look for templates
-     * @param string|null  $rootPath The root path common to all relative paths (null for getcwd())
+     * @param string|string[] $paths    A path or an array of paths where to look for templates
+     * @param string|null     $rootPath The root path common to all relative paths (null for getcwd())
      */
     public function __construct($paths = [], ?string $rootPath = null)
     {
@@ -48,6 +58,8 @@ class FilesystemLoader implements LoaderInterface
 
     /**
      * Returns the paths to the templates.
+     *
+     * @return list<string>
      */
     public function getPaths(string $namespace = self::MAIN_NAMESPACE): array
     {
@@ -58,6 +70,8 @@ class FilesystemLoader implements LoaderInterface
      * Returns the path namespaces.
      *
      * The main namespace is always defined.
+     *
+     * @return list<string>
      */
     public function getNamespaces(): array
     {
@@ -65,7 +79,7 @@ class FilesystemLoader implements LoaderInterface
     }
 
     /**
-     * @param string|array $paths A path or an array of paths where to look for templates
+     * @param string|string[] $paths A path or an array of paths where to look for templates
      */
     public function setPaths($paths, string $namespace = self::MAIN_NAMESPACE): void
     {
@@ -80,32 +94,40 @@ class FilesystemLoader implements LoaderInterface
     }
 
     /**
+     * @param bool $check Whether to check that the directory exists; pass false when the caller already checked it
+     *
      * @throws LoaderError
      */
-    public function addPath(string $path, string $namespace = self::MAIN_NAMESPACE): void
+    public function addPath(string $path, string $namespace = self::MAIN_NAMESPACE/* , bool $check = true */): void
     {
         // invalidate the cache
-        $this->cache = $this->errorCache = [];
+        $this->cache = $this->errorCache = $this->cacheKeyCache = [];
 
-        $checkPath = $this->isAbsolutePath($path) ? $path : $this->rootPath.$path;
-        if (!is_dir($checkPath)) {
-            throw new LoaderError(\sprintf('The "%s" directory does not exist ("%s").', $path, $checkPath));
+        if (\func_num_args() < 3 || func_get_arg(2)) {
+            $checkPath = $this->isAbsolutePath($path) ? $path : $this->rootPath.$path;
+            if (!is_dir($checkPath)) {
+                throw new LoaderError(\sprintf('The "%s" directory does not exist ("%s").', $path, $checkPath));
+            }
         }
 
         $this->paths[$namespace][] = rtrim($path, '/\\');
     }
 
     /**
+     * @param bool $check Whether to check that the directory exists; pass false when the caller already checked it
+     *
      * @throws LoaderError
      */
-    public function prependPath(string $path, string $namespace = self::MAIN_NAMESPACE): void
+    public function prependPath(string $path, string $namespace = self::MAIN_NAMESPACE/* , bool $check = true */): void
     {
         // invalidate the cache
-        $this->cache = $this->errorCache = [];
+        $this->cache = $this->errorCache = $this->cacheKeyCache = [];
 
-        $checkPath = $this->isAbsolutePath($path) ? $path : $this->rootPath.$path;
-        if (!is_dir($checkPath)) {
-            throw new LoaderError(\sprintf('The "%s" directory does not exist ("%s").', $path, $checkPath));
+        if (\func_num_args() < 3 || func_get_arg(2)) {
+            $checkPath = $this->isAbsolutePath($path) ? $path : $this->rootPath.$path;
+            if (!is_dir($checkPath)) {
+                throw new LoaderError(\sprintf('The "%s" directory does not exist ("%s").', $path, $checkPath));
+            }
         }
 
         $path = rtrim($path, '/\\');
@@ -123,17 +145,25 @@ class FilesystemLoader implements LoaderInterface
             return new Source('', $name, '');
         }
 
-        return new Source(file_get_contents($path), $name, $path);
+        return new Source(file_get_contents($path), $this->normalizeName($name), $path);
     }
 
     public function getCacheKey(string $name): string
     {
+        if (isset($this->cacheKeyCache[$name])) {
+            return $this->cacheKeyCache[$name];
+        }
+
         if (null === $path = $this->findTemplate($name)) {
             return '';
         }
         $len = \strlen($this->rootPath);
         if (0 === strncmp($this->rootPath, $path, $len)) {
-            return substr($path, $len);
+            $path = substr($path, $len);
+        }
+
+        if (\count($this->cacheKeyCache) < self::MAX_CACHED_KEYS) {
+            $this->cacheKeyCache[$name] = $path;
         }
 
         return $path;
@@ -168,24 +198,25 @@ class FilesystemLoader implements LoaderInterface
      */
     protected function findTemplate(string $name, bool $throw = true)
     {
+        $originalName = $name;
         $name = $this->normalizeName($name);
 
         if (isset($this->cache[$name])) {
             return $this->cache[$name];
         }
 
-        if (isset($this->errorCache[$name])) {
+        if (isset($this->errorCache[$originalName])) {
             if (!$throw) {
                 return null;
             }
 
-            throw new LoaderError($this->errorCache[$name]);
+            throw new LoaderError($this->errorCache[$originalName]);
         }
 
         try {
             [$namespace, $shortname] = $this->parseName($name);
 
-            $this->validateName($shortname);
+            $this->validateName($shortname, $originalName);
         } catch (LoaderError $e) {
             if (!$throw) {
                 return null;
@@ -195,13 +226,13 @@ class FilesystemLoader implements LoaderInterface
         }
 
         if (!isset($this->paths[$namespace])) {
-            $this->errorCache[$name] = \sprintf('There are no registered paths for namespace "%s".', $namespace);
+            $this->errorCache[$originalName] = \sprintf('There are no registered paths for namespace "%s".', $namespace);
 
             if (!$throw) {
                 return null;
             }
 
-            throw new LoaderError($this->errorCache[$name]);
+            throw new LoaderError($this->errorCache[$originalName]);
         }
 
         foreach ($this->paths[$namespace] as $path) {
@@ -218,18 +249,45 @@ class FilesystemLoader implements LoaderInterface
             }
         }
 
-        $this->errorCache[$name] = \sprintf('Unable to find template "%s" (looked into: %s).', $name, implode(', ', $this->paths[$namespace]));
+        $this->errorCache[$originalName] = \sprintf('Unable to find template "%s" (looked into: %s).', $originalName, implode(', ', $this->paths[$namespace]));
 
         if (!$throw) {
             return null;
         }
 
-        throw new LoaderError($this->errorCache[$name]);
+        throw new LoaderError($this->errorCache[$originalName]);
     }
 
     private function normalizeName(string $name): string
     {
-        return preg_replace('#/{2,}#', '/', str_replace('\\', '/', $name));
+        $name = str_replace('\\', '/', $name);
+
+        if (!preg_match('#(?:^|/)[/.]|^@'.self::MAIN_NAMESPACE.'/#', $name)) {
+            return $name;
+        }
+
+        $prefix = '';
+        if ('@' === $name[0] && false !== $pos = strpos($name, '/')) {
+            $prefix = substr($name, 0, $pos + 1);
+            $name = substr($name, $pos + 1);
+        }
+
+        $parts = [];
+        foreach (explode('/', $name) as $part) {
+            if ('..' === $part && $parts && '..' !== end($parts)) {
+                array_pop($parts);
+            } elseif ('' !== $part && '.' !== $part) {
+                $parts[] = $part;
+            }
+        }
+        $name = implode('/', $parts);
+
+        if ('' === $prefix || '@'.self::MAIN_NAMESPACE.'/' === $prefix) {
+            // without the main namespace, a name starting with "@" would be read as a namespaced name
+            return str_starts_with($name, '@') ? '@'.self::MAIN_NAMESPACE.'/'.$name : $name;
+        }
+
+        return $prefix.$name;
     }
 
     private function parseName(string $name, string $default = self::MAIN_NAMESPACE): array
@@ -248,7 +306,7 @@ class FilesystemLoader implements LoaderInterface
         return [$default, $name];
     }
 
-    private function validateName(string $name): void
+    private function validateName(string $name, string $originalName): void
     {
         if (str_contains($name, "\0")) {
             throw new LoaderError('A template name cannot contain NUL bytes.');
@@ -265,7 +323,7 @@ class FilesystemLoader implements LoaderInterface
             }
 
             if ($level < 0) {
-                throw new LoaderError(\sprintf('Looks like you try to load a template outside configured directories (%s).', $name));
+                throw new LoaderError(\sprintf('Looks like you try to load a template outside configured directories (%s).', $originalName));
             }
         }
     }

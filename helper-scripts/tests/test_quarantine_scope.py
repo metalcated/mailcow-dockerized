@@ -6,7 +6,7 @@ import unittest
 import uuid
 
 from test_app_password_acl import fixture
-from test_phpfpm_legacy_update import IMAGE, run
+from test_phpfpm_legacy_update import IMAGE, ROOT, run
 
 
 SCHEMA = """
@@ -77,6 +77,31 @@ $_SESSION = ['mailcow_cc_role'=>$argv[1], 'mailcow_cc_username'=>$argv[2]];
         self.assertEqual(self.listing("domainadmin", "second"), [4])
         self.assertEqual(self.listing("domainadmin", "unassigned"), [])
         self.assertEqual(self.listing("domainadmin", "first"), [1, 2, 3])
+
+    def test_attachment_release_mailer_failure_is_handled(self):
+        result = run("docker", "run", "--rm", "--pull=never", "--network=none",
+                     "-v", f"{ROOT}/data/conf/phpfpm/php-conf.d/other.ini:/usr/local/etc/php/conf.d/zzz-other.ini:ro",
+                     "--add-host", "postfix:127.0.0.1", "--add-host", "postfix-mailcow:127.0.0.1",
+                     "-v", f"{ROOT}/data/web/inc:/inc:ro", "--entrypoint", "php", IMAGE, "-r", r"""
+            require '/inc/lib/vendor/autoload.php';
+            require '/inc/functions.quarantine.inc.php';
+            $lang = ['quarantine'=>['release_subject'=>'Release %s','release_body'=>'Mail']];
+            $redis = new class { function get($name) { return 'attachment'; } };
+            $pdo = new class {
+              function prepare($sql) {
+                if (!str_starts_with($sql, 'SELECT')) throw new RuntimeException('unexpected write');
+                return $this;
+              }
+              function execute($args) {}
+              function fetch($mode) {
+                return ['id'=>1,'qid'=>'sample','sender'=>'sender@example.test',
+                        'rcpt'=>'test@example.test','msg'=>"Subject: fixture\r\n\r\nexample"];
+              }
+            };
+            function logger($event) { echo $event['return'][0]['msg'][0]; }
+            if (quarantine('quick_release', str_repeat('a',64)) !== false) exit(1);
+        """)
+        self.assertEqual(result, "release_send_failed")
 
     def test_admin_and_mailbox_scopes(self):
         self.assertEqual(self.listing("admin", "admin"), list(range(1, 8)))

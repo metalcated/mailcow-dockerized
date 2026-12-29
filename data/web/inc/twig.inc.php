@@ -9,7 +9,7 @@ $loader = new FilesystemLoader($_SERVER['DOCUMENT_ROOT'].'/templates');
 $twig = new Environment($loader, [
   'debug' => $DEV_MODE,
   // Keep the legacy compiled templates intact for a branch rollback.
-  'cache' => $_SERVER['DOCUMENT_ROOT'].'/templates/cache/console-v1',
+  'cache' => $_SERVER['DOCUMENT_ROOT'].'/templates/cache/console-v2',
   'auto_reload' => true,
 ]);
 

@@ -149,15 +149,11 @@ function quarantine($_action, $_data = null) {
             $mail->Subject = sprintf($lang['quarantine']['release_subject'], $detail_row['qid']);
             $mail->addAddress($detail_row['rcpt']);
             $mail->IsHTML(false);
-            $msg_tmpf = tempnam("/tmp", $detail_row['qid']);
-            file_put_contents($msg_tmpf, $detail_row['msg']);
-            $mail->addAttachment($msg_tmpf, $detail_row['qid'] . '.eml');
+            $mail->addStringAttachment($detail_row['msg'], $detail_row['qid'] . '.eml', 'base64', 'message/rfc822');
             $mail->Body = sprintf($lang['quarantine']['release_body']);
             $mail->send();
-            unlink($msg_tmpf);
           }
-          catch (phpmailerException $e) {
-            unlink($msg_tmpf);
+          catch (Exception $e) {
             logger(array('return' => array(
               array(
                 'type' => 'warning',
@@ -448,15 +444,11 @@ function quarantine($_action, $_data = null) {
               $mail->Subject = sprintf($lang['quarantine']['release_subject'], $row['qid']);
               $mail->addAddress($row['rcpt']);
               $mail->IsHTML(false);
-              $msg_tmpf = tempnam("/tmp", $row['qid']);
-              file_put_contents($msg_tmpf, $row['msg']);
-              $mail->addAttachment($msg_tmpf, $row['qid'] . '.eml');
+              $mail->addStringAttachment($row['msg'], $row['qid'] . '.eml', 'base64', 'message/rfc822');
               $mail->Body = sprintf($lang['quarantine']['release_body']);
               $mail->send();
-              unlink($msg_tmpf);
             }
-            catch (phpmailerException $e) {
-              unlink($msg_tmpf);
+            catch (Exception $e) {
               $_SESSION['return'][] = array(
                 'type' => 'warning',
                 'log' => array(__FUNCTION__, $_action, $_data_log),

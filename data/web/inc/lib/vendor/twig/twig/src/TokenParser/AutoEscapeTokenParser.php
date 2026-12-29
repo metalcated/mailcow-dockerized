@@ -32,7 +32,7 @@ final class AutoEscapeTokenParser extends AbstractTokenParser
         if ($stream->test(Token::BLOCK_END_TYPE)) {
             $value = 'html';
         } else {
-            $expr = $this->parser->getExpressionParser()->parseExpression();
+            $expr = $this->parser->parseExpression();
             if (!$expr instanceof ConstantExpression) {
                 throw new SyntaxError('An escaping strategy must be a string or false.', $stream->getCurrent()->getLine(), $stream->getSourceContext());
             }
@@ -40,7 +40,12 @@ final class AutoEscapeTokenParser extends AbstractTokenParser
         }
 
         $stream->expect(Token::BLOCK_END_TYPE);
-        $body = $this->parser->subparse([$this, 'decideBlockEnd'], true);
+        $this->parser->pushAutoescapeStrategy($value);
+        try {
+            $body = $this->parser->subparse([$this, 'decideBlockEnd'], true);
+        } finally {
+            $this->parser->popAutoescapeStrategy();
+        }
         $stream->expect(Token::BLOCK_END_TYPE);
 
         return new AutoEscapeNode($value, $body, $lineno);
