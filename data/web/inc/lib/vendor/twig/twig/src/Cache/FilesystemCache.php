@@ -16,17 +16,24 @@ namespace Twig\Cache;
  *
  * @author Andrew Tch <andrew@noop.lv>
  */
-class FilesystemCache implements CacheInterface
+class FilesystemCache implements CacheInterface, RemovableCacheInterface
 {
     public const FORCE_BYTECODE_INVALIDATION = 1;
 
     private $directory;
     private $options;
+    private bool $checkOpcache;
 
     public function __construct(string $directory, int $options = 0)
     {
         $this->directory = rtrim($directory, '\/').'/';
         $this->options = $options;
+        // OPcache can still hold a compiled file removed from disk, which FORCE_BYTECODE_INVALIDATION wants compiled again.
+        // Its API also warns on each call when restricted, and it checks the file anyway when it validates timestamps on each call.
+        $this->checkOpcache = !($options & self::FORCE_BYTECODE_INVALIDATION)
+            && \function_exists('opcache_is_script_cached')
+            && !\ini_get('opcache.restrict_api')
+            && (!filter_var(\ini_get('opcache.validate_timestamps'), \FILTER_VALIDATE_BOOLEAN) || \ini_get('opcache.revalidate_freq'));
     }
 
     public function generateKey(string $name, string $className): string
@@ -38,7 +45,7 @@ class FilesystemCache implements CacheInterface
 
     public function load(string $key): void
     {
-        if (is_file($key)) {
+        if (($this->checkOpcache && opcache_is_script_cached($key)) || is_file($key)) {
             @include_once $key;
         }
     }
@@ -74,6 +81,14 @@ class FilesystemCache implements CacheInterface
         }
 
         throw new \RuntimeException(\sprintf('Failed to write cache file "%s".', $key));
+    }
+
+    public function remove(string $name, string $cls): void
+    {
+        $key = $this->generateKey($name, $cls);
+        if (!@unlink($key) && file_exists($key)) {
+            throw new \RuntimeException(\sprintf('Failed to delete cache file "%s".', $key));
+        }
     }
 
     public function getTimestamp(string $key): int

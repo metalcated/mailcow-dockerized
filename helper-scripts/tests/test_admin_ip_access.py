@@ -156,6 +156,7 @@ if (!session_start()) throw new RuntimeException('Fixture session failed');
 $_SESSION=['mailcow_cc_role'=>__ROLE__,'SESS_REMOTE_UA'=>'fixture','CSRF'=>['TOKEN'=>'fictional']];
 $_SERVER['REMOTE_ADDR']=__ADDRESS__; $_SERVER['REQUEST_URI']=__URI__;
 $fixture_api_access=__ACCESS__; if (__API__) $_SERVER['HTTP_X_API_KEY']='fictional';
+if (str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/')) define('MAILCOW_JSON_API', true);
 register_shutdown_function(function(){echo "\n".json_encode(['status'=>http_response_code()?:200,'role'=>$_SESSION['mailcow_cc_role']??null,'post_empty'=>empty($_POST)]);});
 eval('?>'.base64_decode('SESSIONS'));
 '''.replace("__ROLE__", json.dumps(role)).replace("__ADDRESS__", json.dumps(address)).replace("__ACCESS__", json.dumps(access)).replace("__URI__", json.dumps(uri)).replace("__API__", "true" if api else "false").replace("SESSIONS", sessions)

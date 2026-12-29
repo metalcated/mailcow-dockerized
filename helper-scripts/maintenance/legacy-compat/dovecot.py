@@ -1,7 +1,8 @@
-"""Dovecot 2.3.21.1-6 adapter. Only generate files in the container layer."""
+"""Dovecot 2.3.21.1-7 adapter. Only generate files in the container layer."""
 
 from hashlib import sha256
 import os
+import stat
 from pathlib import Path
 import sys
 import tempfile
@@ -22,8 +23,28 @@ def install(path, body):
     os.replace(tmp.name, path)
 
 
+def protect_credentials():
+    # The pinned entrypoint redirects into these files without replacing their inodes.
+    for path, group in (
+        ("/etc/sogo/sieve.creds", 999),
+        ("/etc/sogo/cron.creds", 999),
+        ("/etc/phpfpm/sogo-sso.pass", 82),
+        ("/etc/dovecot/dovecot-master.passwd", 401),
+        ("/etc/dovecot/sogo-sso.conf", 401),
+    ):
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SystemExit(f"Unsafe credential path: {path}")
+            os.fchown(fd, 0, group)
+            os.fchmod(fd, 0o640)
+        finally:
+            os.close(fd)
+
+
 def prepare():
-    entry = pinned("/docker-entrypoint.sh", "98685fbfda833394f150a645f6bf93ae079010d58074e6f2825ba6972df629ab")
+    entry = pinned("/docker-entrypoint.sh", "0321f8307cb0c2fe227beda49c114574265dcaf86dbf30663aa8602940e93a98")
     runner = pinned("/usr/local/bin/imapsync_runner.py", "80d696a7d85538c1a978ad1de51e8cc35baeb47ab5aa56c0f6997863b144051c")
     # Keep the candidate's quota, paths and active states. The legacy DB has no ACL groups.
     start = entry.index(", (SELECT GROUP_CONCAT(CONCAT('mcg_'")
@@ -65,4 +86,5 @@ if __name__ == "__main__":
     if not Path("/var/run/mysqld/mysqld.sock").is_socket():
         raise SystemExit("Local MariaDB socket required")
     prepare()
+    protect_credentials()
     os.execv("/usr/local/bin/legacy-entrypoint.sh", ["legacy-entrypoint.sh", *sys.argv[1:]])

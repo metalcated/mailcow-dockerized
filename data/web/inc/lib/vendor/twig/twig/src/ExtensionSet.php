@@ -12,14 +12,25 @@
 namespace Twig;
 
 use Twig\Error\RuntimeError;
+use Twig\ExpressionParser\ExpressionParsers;
+use Twig\ExpressionParser\Infix\BinaryOperatorExpressionParser;
+use Twig\ExpressionParser\InfixAssociativity;
+use Twig\ExpressionParser\InfixExpressionParserInterface;
+use Twig\ExpressionParser\PrecedenceChange;
+use Twig\ExpressionParser\Prefix\UnaryOperatorExpressionParser;
+use Twig\Extension\AttributeExtension;
 use Twig\Extension\ExtensionInterface;
 use Twig\Extension\GlobalsInterface;
+use Twig\Extension\LastModifiedExtensionInterface;
 use Twig\Extension\StagingExtension;
 use Twig\Node\Expression\AbstractExpression;
-use Twig\Node\Expression\Binary\AbstractBinary;
-use Twig\Node\Expression\Unary\AbstractUnary;
 use Twig\NodeVisitor\NodeVisitorInterface;
 use Twig\TokenParser\TokenParserInterface;
+use Twig\Util\ReflectionCallable;
+
+// Help opcache.preload discover always-needed symbols
+// @see https://github.com/php/php-src/issues/10131
+class_exists(BinaryOperatorExpressionParser::class);
 
 /**
  * @author Fabien Potencier <fabien@symfony.com>
@@ -46,23 +57,27 @@ final class ExtensionSet
     private $functions;
     /** @var array<string, TwigFunction> */
     private $dynamicFunctions;
-    /** @var array<string, array{precedence: int, class: class-string<AbstractExpression>}> */
-    private $unaryOperators;
-    /** @var array<string, array{precedence: int, class?: class-string<AbstractExpression>, associativity: ExpressionParser::OPERATOR_*}> */
-    private $binaryOperators;
-    /** @var array<string, mixed> */
+    private ExpressionParsers $expressionParsers;
+    /** @var array<string, mixed>|null */
     private $globals;
+    /** @var array<callable(string): (TwigFunction|false)> */
     private $functionCallbacks = [];
+    /** @var array<callable(string): (TwigFilter|false)> */
     private $filterCallbacks = [];
+    /** @var array<callable(string): (TwigTest|false)> */
+    private $testCallbacks = [];
+    /** @var array<callable(string): (TokenParserInterface|false)> */
     private $parserCallbacks = [];
     private $lastModified = 0;
+    private ?string $signature = null;
+    private ?string $sandboxSignature = null;
 
     public function __construct()
     {
         $this->staging = new StagingExtension();
     }
 
-    public function initRuntime()
+    public function initRuntime(): void
     {
         $this->runtimeInitialized = true;
     }
@@ -103,7 +118,131 @@ final class ExtensionSet
 
     public function getSignature(): string
     {
-        return json_encode(array_keys($this->extensions));
+        return $this->signature ??= $this->computeSignature();
+    }
+
+    private function computeSignature(): string
+    {
+        $signature = [];
+        foreach ($this->extensions as $class => $extension) {
+            $signature[] = $class === $extension::class ? $class : [$class, $extension::class];
+        }
+        $signature = serialize($signature);
+
+        // like the classes of extensions, the definitions added to the environment change the compiled code
+        $staging = [];
+        foreach (['filters' => $this->staging->getFilters(), 'functions' => $this->staging->getFunctions(), 'tests' => $this->staging->getTests()] as $type => $callables) {
+            foreach ($callables as $name => $callable) {
+                $staging[$type][$name] = self::getCompiledCallableSignature($callable);
+            }
+        }
+        foreach ($this->staging->getTokenParsers() as $tag => $parser) {
+            $staging['tags'][$tag] = $parser::class;
+        }
+        foreach ($this->staging->getNodeVisitors() as $visitor) {
+            $staging['visitors'][] = $visitor::class;
+        }
+
+        if (!$staging) {
+            return $signature;
+        }
+
+        return $signature.':'.hash('sha256', serialize($staging));
+    }
+
+    private static function getCompiledCallableSignature(AbstractTwigCallable $callable): array
+    {
+        $signature = [
+            $callable::class,
+            self::normalizeSignatureValue(\Closure::bind(static fn (AbstractTwigCallable $callable): array => $callable->options, null, AbstractTwigCallable::class)($callable)),
+        ];
+
+        $target = $callable->getCallable();
+        // Named targets are fixed by the deployed code, so hashing them need not trigger autoloading
+        if (null === $target || \is_string($target) || (\is_array($target) && \is_string($target[0]))) {
+            return [...$signature, $target];
+        }
+
+        try {
+            $reflection = new ReflectionCallable($callable);
+        } catch (\LogicException) {
+            return $signature;
+        }
+
+        $target = $reflection->getCallable();
+        $signature[] = match (true) {
+            \is_array($target) && \is_object($target[0]) => ['object_method' => [$target[0]::class, $target[1]]],
+            \is_object($target) => ['object' => $target::class],
+            default => $target,
+        };
+
+        // the sandbox and the named arguments compile differently depending on the parameters
+        $precision = \function_exists('ini_set') ? ini_set('precision', '-1') : false;
+        try {
+            $parameters = [];
+            foreach ($reflection->getReflector()->getParameters() as $parameter) {
+                // Get the declaration without evaluating default expressions
+                $parameters[] = [(string) $parameter, $parameter->getDeclaringClass()?->name];
+            }
+        } finally {
+            if (false !== $precision) {
+                ini_set('precision', $precision);
+            }
+        }
+
+        return [...$signature, $parameters];
+    }
+
+    private static function normalizeSignatureValue(mixed $value): mixed
+    {
+        return match (true) {
+            \is_array($value) => array_map(self::normalizeSignatureValue(...), $value),
+            $value instanceof \UnitEnum => $value::class.'::'.$value->name,
+            \is_object($value) => $value::class,
+            \is_resource($value) => get_resource_type($value),
+            default => $value,
+        };
+    }
+
+    public function getSandboxSignature(): string
+    {
+        if (null !== $this->sandboxSignature) {
+            return $this->sandboxSignature;
+        }
+
+        $signature = [
+            'tags' => [],
+            'filters' => [],
+            'functions' => [],
+            'tests' => [],
+        ];
+
+        foreach ($this->getTokenParsers() as $name => $parser) {
+            if (method_exists($parser, 'isAlwaysAllowedInSandbox') && $parser->isAlwaysAllowedInSandbox()) {
+                $signature['tags'][] = $name;
+            }
+        }
+        foreach ($this->getFilters() as $name => $filter) {
+            if (method_exists($filter, 'isAlwaysAllowedInSandbox') && $filter->isAlwaysAllowedInSandbox()) {
+                $signature['filters'][] = $name;
+            }
+        }
+        foreach ($this->getFunctions() as $name => $function) {
+            if (method_exists($function, 'isAlwaysAllowedInSandbox') && $function->isAlwaysAllowedInSandbox()) {
+                $signature['functions'][] = $name;
+            }
+        }
+        foreach ($this->getTests() as $name => $test) {
+            if (method_exists($test, 'isAlwaysAllowedInSandbox') && $test->isAlwaysAllowedInSandbox()) {
+                $signature['tests'][] = $name;
+            }
+        }
+        sort($signature['tags'], \SORT_STRING);
+        sort($signature['filters'], \SORT_STRING);
+        sort($signature['functions'], \SORT_STRING);
+        sort($signature['tests'], \SORT_STRING);
+
+        return $this->sandboxSignature = hash('sha256', serialize($signature));
     }
 
     public function isInitialized(): bool
@@ -117,19 +256,28 @@ final class ExtensionSet
             return $this->lastModified;
         }
 
+        $lastModified = 0;
         foreach ($this->extensions as $extension) {
-            $r = new \ReflectionObject($extension);
-            if (is_file($r->getFileName()) && ($extensionTime = filemtime($r->getFileName())) > $this->lastModified) {
-                $this->lastModified = $extensionTime;
+            if ($extension instanceof LastModifiedExtensionInterface) {
+                $lastModified = max($extension->getLastModified(), $lastModified);
+            } else {
+                $r = new \ReflectionObject($extension);
+                if (is_file($r->getFileName())) {
+                    $lastModified = max(filemtime($r->getFileName()), $lastModified);
+                }
             }
         }
 
-        return $this->lastModified;
+        return $this->lastModified = $lastModified;
     }
 
     public function addExtension(ExtensionInterface $extension): void
     {
-        $class = \get_class($extension);
+        if ($extension instanceof AttributeExtension) {
+            $class = $extension->getClass();
+        } else {
+            $class = $extension::class;
+        }
 
         if ($this->initialized) {
             throw new \LogicException(\sprintf('Unable to register extension "%s" as extensions have already been initialized.', $class));
@@ -140,6 +288,7 @@ final class ExtensionSet
         }
 
         $this->extensions[$class] = $extension;
+        $this->signature = null;
     }
 
     public function addFunction(TwigFunction $function): void
@@ -149,6 +298,7 @@ final class ExtensionSet
         }
 
         $this->staging->addFunction($function);
+        $this->signature = null;
     }
 
     /**
@@ -190,6 +340,9 @@ final class ExtensionSet
         return null;
     }
 
+    /**
+     * @param callable(string): (TwigFunction|false) $callable
+     */
     public function registerUndefinedFunctionCallback(callable $callable): void
     {
         $this->functionCallbacks[] = $callable;
@@ -202,6 +355,7 @@ final class ExtensionSet
         }
 
         $this->staging->addFilter($filter);
+        $this->signature = null;
     }
 
     /**
@@ -243,6 +397,9 @@ final class ExtensionSet
         return null;
     }
 
+    /**
+     * @param callable(string): (TwigFilter|false) $callable
+     */
     public function registerUndefinedFilterCallback(callable $callable): void
     {
         $this->filterCallbacks[] = $callable;
@@ -255,6 +412,7 @@ final class ExtensionSet
         }
 
         $this->staging->addNodeVisitor($visitor);
+        $this->signature = null;
     }
 
     /**
@@ -276,6 +434,7 @@ final class ExtensionSet
         }
 
         $this->staging->addTokenParser($parser);
+        $this->signature = null;
     }
 
     /**
@@ -309,6 +468,9 @@ final class ExtensionSet
         return null;
     }
 
+    /**
+     * @param callable(string): (TokenParserInterface|false) $callable
+     */
     public function registerUndefinedTokenParserCallback(callable $callable): void
     {
         $this->parserCallbacks[] = $callable;
@@ -329,7 +491,14 @@ final class ExtensionSet
                 continue;
             }
 
-            $globals = array_merge($globals, $extension->getGlobals());
+            $extensionGlobals = $extension->getGlobals();
+            foreach ($extensionGlobals as $name => $value) {
+                if (\is_int($name)) {
+                    trigger_deprecation('twig/twig', '3.32', 'Using the integer name "%s" for a global in extension "%s" is deprecated as Twig might reindex it; Twig 4.0 will preserve it. Use a non-integer name instead.', $name, get_debug_type($extension));
+                }
+            }
+
+            $globals = array_merge($globals, $extensionGlobals);
         }
 
         if ($this->initialized) {
@@ -351,6 +520,7 @@ final class ExtensionSet
         }
 
         $this->staging->addTest($test);
+        $this->signature = null;
     }
 
     /**
@@ -383,31 +553,30 @@ final class ExtensionSet
             }
         }
 
+        foreach ($this->testCallbacks as $callback) {
+            if (false !== $test = $callback($name)) {
+                return $test;
+            }
+        }
+
         return null;
     }
 
     /**
-     * @return array<string, array{precedence: int, class: class-string<AbstractExpression>}>
+     * @param callable(string): (TwigTest|false) $callable
      */
-    public function getUnaryOperators(): array
+    public function registerUndefinedTestCallback(callable $callable): void
     {
-        if (!$this->initialized) {
-            $this->initExtensions();
-        }
-
-        return $this->unaryOperators;
+        $this->testCallbacks[] = $callable;
     }
 
-    /**
-     * @return array<string, array{precedence: int, class?: class-string<AbstractExpression>, associativity: ExpressionParser::OPERATOR_*}>
-     */
-    public function getBinaryOperators(): array
+    public function getExpressionParsers(): ExpressionParsers
     {
         if (!$this->initialized) {
             $this->initExtensions();
         }
 
-        return $this->binaryOperators;
+        return $this->expressionParsers;
     }
 
     private function initExtensions(): void
@@ -420,8 +589,7 @@ final class ExtensionSet
         $this->dynamicFunctions = [];
         $this->dynamicTests = [];
         $this->visitors = [];
-        $this->unaryOperators = [];
-        $this->binaryOperators = [];
+        $this->expressionParsers = new ExpressionParsers();
 
         foreach ($this->extensions as $extension) {
             $this->initExtension($extension);
@@ -471,18 +639,66 @@ final class ExtensionSet
             $this->visitors[] = $visitor;
         }
 
-        // operators
-        if ($operators = $extension->getOperators()) {
-            if (!\is_array($operators)) {
-                throw new \InvalidArgumentException(\sprintf('"%s::getOperators()" must return an array with operators, got "%s".', \get_class($extension), \is_object($operators) ? \get_class($operators) : \gettype($operators).(\is_resource($operators) ? '' : '#'.$operators)));
-            }
-
-            if (2 !== \count($operators)) {
-                throw new \InvalidArgumentException(\sprintf('"%s::getOperators()" must return an array of 2 elements, got %d.', \get_class($extension), \count($operators)));
-            }
-
-            $this->unaryOperators = array_merge($this->unaryOperators, $operators[0]);
-            $this->binaryOperators = array_merge($this->binaryOperators, $operators[1]);
+        // expression parsers
+        if (method_exists($extension, 'getExpressionParsers')) {
+            $this->expressionParsers->add($extension->getExpressionParsers());
         }
+
+        $operators = $extension->getOperators();
+        if (!\is_array($operators)) {
+            throw new \InvalidArgumentException(\sprintf('"%s::getOperators()" must return an array with operators, got "%s".', $extension::class, get_debug_type($operators).(\is_resource($operators) ? '' : '#'.$operators)));
+        }
+
+        if (2 !== \count($operators)) {
+            throw new \InvalidArgumentException(\sprintf('"%s::getOperators()" must return an array of 2 elements, got %d.', $extension::class, \count($operators)));
+        }
+
+        $expressionParsers = [];
+        foreach ($operators[0] as $operator => $op) {
+            $expressionParsers[] = new UnaryOperatorExpressionParser($op['class'], $operator, $op['precedence'], $op['precedence_change'] ?? null, '', $op['aliases'] ?? []);
+        }
+        foreach ($operators[1] as $operator => $op) {
+            $op['associativity'] = match ($op['associativity']) {
+                1 => InfixAssociativity::Left,
+                2 => InfixAssociativity::Right,
+                default => throw new \InvalidArgumentException(\sprintf('Invalid associativity "%s" for operator "%s".', $op['associativity'], $operator)),
+            };
+
+            if (isset($op['callable'])) {
+                $expressionParsers[] = $this->convertInfixExpressionParser($op['class'], $operator, $op['precedence'], $op['associativity'], $op['precedence_change'] ?? null, $op['aliases'] ?? [], $op['callable']);
+            } else {
+                $expressionParsers[] = new BinaryOperatorExpressionParser($op['class'], $operator, $op['precedence'], $op['associativity'], $op['precedence_change'] ?? null, '', $op['aliases'] ?? []);
+            }
+        }
+
+        if (\count($expressionParsers)) {
+            trigger_deprecation('twig/twig', '3.21', \sprintf('Extension "%s" uses the old signature for "getOperators()", please implement "getExpressionParsers()" instead.', $extension::class));
+
+            $this->expressionParsers->add($expressionParsers);
+        }
+    }
+
+    private function convertInfixExpressionParser(string $nodeClass, string $operator, int $precedence, InfixAssociativity $associativity, ?PrecedenceChange $precedenceChange, array $aliases, callable $callable): InfixExpressionParserInterface
+    {
+        trigger_deprecation('twig/twig', '3.21', \sprintf('Using a non-ExpressionParserInterface object to define the "%s" binary operator is deprecated.', $operator));
+
+        return new class($nodeClass, $operator, $precedence, $associativity, $precedenceChange, $aliases, $callable) extends BinaryOperatorExpressionParser {
+            public function __construct(
+                string $nodeClass,
+                string $operator,
+                int $precedence,
+                InfixAssociativity $associativity = InfixAssociativity::Left,
+                ?PrecedenceChange $precedenceChange = null,
+                array $aliases = [],
+                private $callable = null,
+            ) {
+                parent::__construct($nodeClass, $operator, $precedence, $associativity, $precedenceChange, $aliases);
+            }
+
+            public function parse(Parser $parser, AbstractExpression $expr, Token $token): AbstractExpression
+            {
+                return ($this->callable)($parser, $expr);
+            }
+        };
     }
 }

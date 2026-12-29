@@ -16,62 +16,38 @@ if (isset($_POST["pw_reset_request"]) && !empty($_POST['username'])) {
   header("Location: /");
   exit;
 }
-if (isset($_POST["pw_reset"])) {
-  $username = reset_password("check", $_POST['token']);
-  $reset_result = reset_password("reset", array(
-    'new_password' => $_POST['new_password'],
-    'new_password2' => $_POST['new_password2'],
-    'token' => $_POST['token'],
-    'username' => $username,
-    'check_tfa' => True
-  ));
-
-  if ($reset_result){
-    header("Location: /");
+if (isset($_POST['pw_reset'])) {
+  if (reset_password('reset', $_POST)) {
+    header('Location: /');
     exit;
   }
 }
-if (isset($_POST["verify_tfa_login"])) {
-  if (verify_tfa_login($_SESSION['pending_mailcow_cc_username'], $_POST)) {
-    if (isset($_SESSION['pending_mailcow_cc_username']) && isset($_SESSION['pending_pw_reset_token']) && isset($_SESSION['pending_pw_new_password'])) {
-      reset_password("reset", array(
-        'new_password' => $_SESSION['pending_pw_new_password'],
-        'new_password2' => $_SESSION['pending_pw_new_password'],
-        'token' => $_SESSION['pending_pw_reset_token'],
-        'username' => $_SESSION['pending_mailcow_cc_username']
-      ));
-      unset($_SESSION['pending_pw_reset_token']);
-      unset($_SESSION['pending_pw_new_password']);
-      unset($_SESSION['pending_mailcow_cc_username']);
-      unset($_SESSION['pending_tfa_methods']);
-
-      header("Location: /");
+if (isset($_POST['verify_tfa_login'])) {
+  $pending = $_SESSION['pending_mailcow_cc_username'] ?? null;
+  $role = $_SESSION['pending_mailcow_cc_role'] ?? null;
+  $reset = $_SESSION['password_reset'] ?? null;
+  $verified = verify_tfa_login($pending, $_POST);
+  clear_pending_auth();
+  if ($verified && (session_status() !== PHP_SESSION_ACTIVE || session_regenerate_id(true))) {
+    if ($reset && !$role && $pending === $reset['username'] && isset($_SESSION['tfa_id'])
+        && reset_password('check', $reset['digest']) === $pending) {
+      $reset['factor'] = $_SESSION['tfa_id'];
+      unset($_SESSION['tfa_id']);
+      $_SESSION['password_reset'] = $reset;
+      header('Location: /reset-password?continue=1', true, 303);
       exit;
-    } else {
-      $_SESSION['mailcow_cc_username'] = $_SESSION['pending_mailcow_cc_username'];
-      $_SESSION['mailcow_cc_role'] = $_SESSION['pending_mailcow_cc_role'];
-      unset($_SESSION['pending_mailcow_cc_username']);
-      unset($_SESSION['pending_mailcow_cc_role']);
-      unset($_SESSION['pending_tfa_methods']);
-
+    }
+    if (!$reset && in_array($role, ['admin', 'domainadmin', 'user'], true)) {
+      $_SESSION['mailcow_cc_username'] = $pending;
+      $_SESSION['mailcow_cc_role'] = $role;
+      mailcow_enforce_admin_session_ip();
       header("Location: /user");
     }
-  } else {
-    unset($_SESSION['pending_pw_reset_token']);
-    unset($_SESSION['pending_pw_new_password']);
-    unset($_SESSION['pending_mailcow_cc_username']);
-    unset($_SESSION['pending_mailcow_cc_role']);
-    unset($_SESSION['pending_tfa_methods']);
   }
 }
 
 if (isset($_GET["cancel_tfa_login"])) {
-  unset($_SESSION['pending_pw_reset_token']);
-  unset($_SESSION['pending_pw_new_password']);
-  unset($_SESSION['pending_mailcow_cc_username']);
-  unset($_SESSION['pending_mailcow_cc_role']);
-  unset($_SESSION['pending_tfa_methods']);
-
+  clear_pending_auth();
   header("Location: /");
 }
 
@@ -84,6 +60,7 @@ if (isset($_POST["quick_delete"])) {
 }
 
 if (isset($_POST["login_user"]) && isset($_POST["pass_user"])) {
+  clear_pending_auth();
 	$login_user = strtolower(trim($_POST["login_user"]));
 	$as = check_login($login_user, $_POST["pass_user"]);
 

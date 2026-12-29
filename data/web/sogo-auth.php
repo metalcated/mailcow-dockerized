@@ -28,7 +28,8 @@ if (!$is_internal_auth && isset($_GET['disconnect'])) {
     if (file_exists(__DIR__ . '/inc/vars.local.inc.php')) {
       require_once __DIR__ . '/inc/vars.local.inc.php';
     }
-    if (!session_start(['gc_maxlifetime' => $SESSION_LIFETIME, 'cookie_httponly' => true])) {
+    if (!session_start(['gc_maxlifetime' => $SESSION_LIFETIME, 'cookie_httponly' => true,
+                        'use_strict_mode' => true, 'cookie_samesite' => 'Lax'])) {
       http_response_code(503);
       exit;
     }

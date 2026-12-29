@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Both supported images register a worker for a service absent from this stack.
+# The supported images register a worker for a service absent from this stack.
 # Keep the image script intact; both adjustments apply only to the tmpfs copy.
 digest=$(sha256sum /watchdog.sh)
 case ${digest%% *} in
   a1e661e550305e98d90a30121a169c17f000321eca23987bf954a58dc672ebb3) ;; # 2.13 rollback
   76cafcc5ca40ce11a14f2a77715294290510a00d399c775ea413892d94609610) ;; # 2.14
+  008fbb2e0f3c4f16787b886456e855e3eaef809efca9bb458ce88ff2c5a5dc89) ;; # 2.15
   *) echo 'Unsupported Watchdog script; check the image and legacy adapter.' >&2; exit 1 ;;
 esac
 

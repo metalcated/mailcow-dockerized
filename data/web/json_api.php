@@ -2,6 +2,7 @@
 /*
    see /api
 */
+define('MAILCOW_JSON_API', true);
 require_once $_SERVER['DOCUMENT_ROOT'] . '/inc/prerequisites.inc.php';
 cors("set_headers");
 header('Content-Type: application/json');
@@ -10,20 +11,27 @@ error_reporting(0);
 function api_log($_data) {
   global $redis;
   $data_var = array();
-  foreach ($_data as $data => &$value) {
+  $sensitive = '/pass|secret|private_key|oauth_extra_params|token|api_key/i';
+  $redact = static function (&$fields) use (&$redact, $sensitive) {
+    foreach ($fields as $key => &$field) {
+      if (preg_match($sensitive, $key)) {
+        $field = '*';
+      } elseif (is_array($field)) {
+        $redact($field);
+      }
+    }
+  };
+  foreach ($_data as $data => $value) {
     if ($data == 'csrf_token') {
       continue;
     }
 
-    $value = json_decode($value, true);
-    if ($value) {
-      if (is_array($value)) unset($value["csrf_token"]);
-      foreach ($value as $key => &$val) {
-        if ($key === 'private_key_file' || preg_match("/pass/i", $key)) {
-          $val = '*';
-        }
-      }
+    $value = is_string($value) ? json_decode($value, true) : $value;
+    if (is_array($value) && !preg_match($sensitive, $data)) {
+      $redact($value);
       $value = json_encode($value);
+    } else {
+      $value = '*';
     }
     $data_var[] = $data . "='" . $value . "'";
   }
@@ -31,7 +39,7 @@ function api_log($_data) {
   try {
     $log_line = array(
       'time' => time(),
-      'uri' => $_SERVER['REQUEST_URI'],
+      'uri' => explode('?', $_SERVER['REQUEST_URI'], 2)[0],
       'method' => $_SERVER['REQUEST_METHOD'],
       'remote' => get_remote_ip(),
       'data' => implode(', ', $data_var)
@@ -62,7 +70,7 @@ if (isset($_GET['query'])) {
   $extra =      (isset($query[3])) ? $query[3] : null;
 
   // accept json in request body
-  if(strpos($_SERVER['HTTP_CONTENT_TYPE'], 'application/json') !== false) {
+  if (preg_match('#^application/json\s*(;|$)#i', $_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? '')) {
     $request = file_get_contents('php://input');
     $requestDecoded = json_decode($request, true);
 
@@ -1448,10 +1456,21 @@ if (isset($_GET['query'])) {
             // "all" will not print details
             switch ($object) {
               case "all":
-                process_get_return(quarantine('get'), false);
+                $rows = quarantine('get');
+                if (is_array($rows) && ($_SESSION['mailcow_cc_api_access'] ?? '') === 'ro') {
+                  // Legacy action links depend on the queue ID, not a stored qhash.
+                  foreach ($rows as $index => $row) {
+                    unset($rows[$index]['qid'], $rows[$index]['qhash']);
+                  }
+                }
+                process_get_return($rows, false);
               break;
               default:
-                process_get_return(quarantine('details', $object), false);
+                $row = quarantine('details', $object);
+                if (is_array($row) && ($_SESSION['mailcow_cc_api_access'] ?? '') === 'ro') {
+                  unset($row['qid'], $row['qhash'], $row['msg']);
+                }
+                process_get_return($row, false);
               break;
             }
           break;

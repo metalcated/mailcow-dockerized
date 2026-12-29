@@ -2,6 +2,8 @@
 // Start session
 if (session_status() !== PHP_SESSION_ACTIVE) {
   ini_set("session.cookie_httponly", 1);
+  ini_set('session.use_strict_mode', '1');
+  ini_set('session.cookie_samesite', 'Lax');
   ini_set('session.gc_maxlifetime', $SESSION_LIFETIME);
 }
 
@@ -42,8 +44,20 @@ if (isset($_SESSION['LAST_ACTIVITY']) && (time() - $_SESSION['LAST_ACTIVITY'] > 
 }
 $_SESSION['LAST_ACTIVITY'] = time();
 
-// API
+// Never promote an API identity to a browser session, including older cookies.
+if (!empty($_SESSION['mailcow_cc_api'])) {
+  $_SESSION = [];
+  session_destroy();
+  http_response_code(403);
+  exit;
+}
+
 if (!empty($_SERVER['HTTP_X_API_KEY'])) {
+  if (!defined('MAILCOW_JSON_API')) {
+    $_SESSION = [];
+    http_response_code(403);
+    exit;
+  }
   $stmt = $pdo->prepare("SELECT * FROM `api` WHERE `api_key` = :api_key AND `active` = '1';");
   $stmt->execute(array(
     ':api_key' => preg_replace('/[^a-zA-Z0-9-]/', '', $_SERVER['HTTP_X_API_KEY'])
@@ -54,6 +68,9 @@ if (!empty($_SERVER['HTTP_X_API_KEY'])) {
     $remote = get_remote_ip(false);
     $allow_from = array_map('trim', preg_split( "/( |,|;|\n)/", $api_return['allow_from']));
     if ($skip_ip_check === true || ip_acl($remote, $allow_from)) {
+      // Release the cookie session without saving the request-scoped identity.
+      session_abort();
+      $_SESSION = [];
       $_SESSION['mailcow_cc_username'] = 'API';
       $_SESSION['mailcow_cc_role'] = 'admin';
       $_SESSION['mailcow_cc_api'] = true;
@@ -92,6 +109,12 @@ if (!empty($_SERVER['HTTP_X_API_KEY'])) {
 // Enforce after current API-key verification, before any authenticated action.
 mailcow_enforce_admin_session_ip();
 
+if ((isset($_SESSION['mailcow_cc_role']) || isset($_POST['pw_reset']) ||
+     (isset($_SESSION['password_reset']) && isset($_POST['verify_tfa_login']))) && !session_check()) {
+  http_response_code(403);
+  exit;
+}
+
 // Handle logouts
 if (isset($_POST["logout"])) {
   if (isset($_SESSION["dual-login"])) {
@@ -122,8 +145,10 @@ function session_check() {
     );
     return false;
   }
-  if (!empty($_POST)) {
-    if ($_SESSION['CSRF']['TOKEN'] != $_POST['csrf_token']) {
+  if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true)) {
+    // Raw JSON, multipart requests and empty POSTs must pass the same check.
+    $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? $_POST['csrf_token'] ?? '';
+    if (!is_string($token) || $token === '' || !hash_equals($_SESSION['CSRF']['TOKEN'], $token)) {
       $_SESSION['return'][] = array(
         'type' => 'warning',
         'msg' => 'session_token'
@@ -131,13 +156,6 @@ function session_check() {
       return false;
     }
     unset($_POST['csrf_token']);
-    $_SESSION['CSRF']['TOKEN'] = bin2hex(random_bytes(32));
-    $_SESSION['CSRF']['TIME'] = time();
   }
   return true;
-}
-
-if (isset($_SESSION['mailcow_cc_role']) && session_check() === false) {
-  $_POST = array();
-  $_FILES = array();
 }

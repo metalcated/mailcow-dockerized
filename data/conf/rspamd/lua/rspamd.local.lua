@@ -565,16 +565,16 @@ rspamd_config:register_symbol({
     -- retrieve footer
     local function footer_cb(err_message, code, data, headers)
       if err or type(data) ~= 'string' then
-        rspamd_logger.infox(rspamd_config, "domain wide footer request for user %s returned invalid or empty data (\"%s\") or error (\"%s\")", uname, data, err)
+        rspamd_logger.infox(rspamd_config, "domain wide footer request failed or returned no data")
       else
         
         -- parse json string
         local footer = cjson.decode(data)
         if not footer then
-          rspamd_logger.infox(rspamd_config, "parsing domain wide footer for user %s returned invalid or empty data (\"%s\") or error (\"%s\")", uname, data, err)
+          rspamd_logger.infox(rspamd_config, "invalid domain wide footer response")
         else
           if footer and type(footer) == "table" and (footer.html and footer.html ~= "" or footer.plain and footer.plain ~= "")  then
-            rspamd_logger.infox(rspamd_config, "found domain wide footer for user %s: html=%s, plain=%s, vars=%s", uname, footer.html, footer.plain, footer.vars)
+            rspamd_logger.infox(rspamd_config, "found domain wide footer")
 
             if footer.skip_replies ~= 0 then
               in_reply_to = task:get_header_raw('in-reply-to')
@@ -690,7 +690,7 @@ rspamd_config:register_symbol({
             end
             task:set_message(out_parts)
           else
-            rspamd_logger.infox(rspamd_config, "domain wide footer request for user %s returned invalid or empty data (\"%s\")", uname, data)
+            rspamd_logger.infox(rspamd_config, "domain wide footer empty")
           end
         end
       end

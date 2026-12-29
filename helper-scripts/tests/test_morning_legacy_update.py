@@ -86,7 +86,17 @@ class MorningHandoffTests(unittest.TestCase):
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx",
                      "data/conf/rspamd/local.d/redis.conf",
                      "data/Dockerfiles/netfilter"):
-            self.assertEqual(run("git", "diff", "72055a93", "--", path), "")
+            self.assertEqual(run("git", "diff", "72055a93", "a20be67ca", "--", path), "")
+            expected = "644b37cf2" if path == "data/conf/postfix" else "72055a93"
+            if path in ("data/conf/dovecot", "data/Dockerfiles/netfilter"):
+                file = path + ("/dovecot.conf" if path.endswith("dovecot") else "/main.py")
+                original = run("git", "show", expected + ":" + file)
+                hardened = original.replace("auth_verbose_passwords = sha1:6", "auth_verbose_passwords = no")
+                hardened = hardened.replace(r" \(SHA1 of given password: [a-f0-9]+\)", r"\b")
+                self.assertEqual((ROOT / file).read_text(), hardened)
+                self.assertEqual(run("git", "diff", expected, "--", path, ":!" + file), "")
+                continue
+            self.assertEqual(run("git", "diff", expected, "--", path), "")
         self.assertEqual((ROOT / ENTRYPOINT).read_text(), expected_startup())
 
     def test_all_command_boxes_parse_and_deployment_is_service_scoped(self):

@@ -85,6 +85,10 @@ services:
             - clamd
 
     rspamd-mailcow:
+      entrypoint: ["/bin/bash", "/opt/mailcow-rspamd.sh"]
+      command: ["/usr/bin/rspamd", "-f", "-u", "_rspamd", "-g", "_rspamd"]
+      tmpfs:
+        - /run/mailcow-redis:rw,noexec,nosuid,nodev,size=1m
       image: ${RSPAMD_IMAGE:-ghcr.io/mailcow/rspamd:4.3.2-1@sha256:1cb42d655b05d37111a2789d2839db58dc931126e77360588b7ad8c167eb0c69}
       stop_grace_period: 30s
       depends_on:
@@ -100,6 +104,7 @@ services:
         - SPAMHAUS_DQS_KEY=${SPAMHAUS_DQS_KEY:-}
       volumes:
         - ./data/hooks/rspamd:/hooks:Z
+        - ./helper-scripts/maintenance/legacy-compat/rspamd.sh:/opt/mailcow-rspamd.sh:ro,z
         - ./data/conf/rspamd/custom/:/etc/rspamd/custom:z
         - ./data/conf/rspamd/override.d/:/etc/rspamd/override.d:Z
         - ./data/conf/rspamd/local.d/:/etc/rspamd/local.d:Z
@@ -118,7 +123,7 @@ services:
             - rspamd
 
     php-fpm-mailcow:
-      image: ${PHPFPM_IMAGE:-ghcr.io/mailcow/phpfpm:8.5.14-1@sha256:16475490e9539ae9edeb7edbb3cc6d677c33c3e980a8d79ba170c935fa7c6e8c}
+      image: ${PHPFPM_IMAGE:-ghcr.io/mailcow/phpfpm:8.5.14-2@sha256:2f3c2b5ee9de0dbe62d07fd5fbc8af74d11c9176cf823dec61d37479675c5f3c}
       command: "php-fpm -d date.timezone=${TZ} -d expose_php=0"
       depends_on:
         - redis-mailcow
@@ -186,7 +191,7 @@ services:
             - phpfpm
 
     sogo-mailcow:
-      image: ${SOGO_IMAGE:-ghcr.io/mailcow/sogo:5.12.14-1@sha256:38a7243e4b2c43fb48c67150cf1458bc7e3038c4135799bff1b857ef9d8ebab9}
+      image: ${SOGO_IMAGE:-ghcr.io/mailcow/sogo:5.12.14-2@sha256:3ad02b607d84cbf11b513665a551bc33cbfb395e85eb6f6a77f5dd251d9d60eb}
       environment:
         # Match this fork's init_db.inc.php. Keep its mount for 5.12.12 rollback.
         - DB_VERSION=20112024_1105
@@ -487,7 +492,7 @@ services:
         - ./data/Dockerfiles/netfilter/modules/IPTables.py:/app/modules/IPTables.py:ro,z
 
     watchdog-mailcow:
-      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.14@sha256:248f538ce900d3472cecb45e14a4ca2b21bfcd962236d2f4eb24ac884ec4800e}
+      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.15@sha256:3f8fe6980502255d70f4c198b5575c4e9bca5e16fcb50475ffec96cfc2f6c3d3}
       command: ["/bin/bash", "${WATCHDOG_SCRIPT:-/watchdog-legacy-entrypoint.sh}"]
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254

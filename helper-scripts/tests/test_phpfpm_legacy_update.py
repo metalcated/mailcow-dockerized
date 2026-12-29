@@ -27,10 +27,11 @@ LEGACY_IMAGE = (
     "ghcr.io/mailcow/phpfpm:8.2.36-1@"
     "sha256:a922ba78c485f658f8181a552ec009ea35d9a5f448cc13b881835ffb19e7ff9c"
 )
-PHP85_IMAGE = (
+PRE_12B_PHP = (
     "ghcr.io/mailcow/phpfpm:8.5.14-1@"
     "sha256:16475490e9539ae9edeb7edbb3cc6d677c33c3e980a8d79ba170c935fa7c6e8c"
 )
+PHP85_IMAGE = "ghcr.io/mailcow/phpfpm:8.5.14-2@sha256:2f3c2b5ee9de0dbe62d07fd5fbc8af74d11c9176cf823dec61d37479675c5f3c"
 # Shared by offline PHP callers (including Redis, FIDO2, sender ACL and quarantine).
 IMAGE = LEGACY_IMAGE if os.getenv("MAILCOW_TEST_PHP85") == "0" else PHP85_IMAGE
 ENTRYPOINT = "data/Dockerfiles/phpfpm/docker-entrypoint.sh"
@@ -186,10 +187,10 @@ class ComposeRegressionTests(unittest.TestCase):
         source = run("git", "show", "25730028b:docker-compose.yml")
         before = compose(run("git", "show", "6f16baccd:docker-compose.yml"))
         self.assertEqual(compose(source, image=LEGACY_IMAGE), before)
-        before["services"]["php-fpm-mailcow"]["image"] = PHP85_IMAGE
+        before["services"]["php-fpm-mailcow"]["image"] = PRE_12B_PHP
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, image=""), before)
-        self.assertEqual(compose(source, image=PHP85_IMAGE), before)
+        self.assertEqual(compose(source, image=PRE_12B_PHP), before)
         current = (ROOT / "docker-compose.yml").read_text()
         self.assertEqual(compose(current)["services"]["php-fpm-mailcow"]["image"], PHP85_IMAGE)
         self.assertEqual(compose(current, image=LEGACY_IMAGE)["services"]["php-fpm-mailcow"]["image"],

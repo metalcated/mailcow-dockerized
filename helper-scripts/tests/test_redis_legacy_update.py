@@ -49,13 +49,22 @@ class RedisComposeTests(unittest.TestCase):
                     # Redis left sessions untouched; the November admin policy did not.
                     self.assertEqual(run("git", "show", STAGE + ":" + path),
                                      run("git", "show", BASELINE + ":" + path))
-                    expected = "9489ccd6"
+                    self.assertEqual(run("git", "diff", "9489ccd6", "a20be67ca", "--", path), "")
+                    expected = "88b9c667a"  # API identities and CSRF enforcement.
                 elif path == "data/web/inc/prerequisites.inc.php":
                     self.assertEqual(run("git", "show", STAGE + ":" + path),
                                      run("git", "show", BASELINE + ":" + path))
                     expected = "bfde17c9c"  # Standalone U2F bootstrap retired.
-                self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
-                    ["git", "show", expected + ":" + path], cwd=ROOT))
+                original = subprocess.check_output(["git", "show", expected + ":" + path], cwd=ROOT)
+                if path == "data/web/inc/sessions.inc.php":
+                    original = original.replace(b"  ini_set('session.gc_maxlifetime'",
+                        b"  ini_set('session.use_strict_mode', '1');\n  ini_set('session.cookie_samesite', 'Lax');\n  ini_set('session.gc_maxlifetime'")
+                    original = original.replace(b"if (isset($_SESSION['mailcow_cc_role']) && !session_check()) {",
+                        b"if ((isset($_SESSION['mailcow_cc_role']) || isset($_POST['pw_reset']) ||\n"
+                        b"     (isset($_SESSION['password_reset']) && isset($_POST['verify_tfa_login']))) && !session_check()) {")
+                elif path == "data/Dockerfiles/netfilter/main.py":
+                    original = original.replace(rb" \(SHA1 of given password: [a-f0-9]+\)", rb"\b")
+                self.assertEqual((ROOT / path).read_bytes(), original)
 
     def test_handoff_gates_and_backup_before_replacement(self):
         script = HELPER.read_text()

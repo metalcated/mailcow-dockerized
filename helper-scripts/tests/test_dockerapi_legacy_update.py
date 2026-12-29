@@ -59,6 +59,16 @@ class DockerApiScopeTests(unittest.TestCase):
         self.assertTrue(mount["read_only"])
         self.assertEqual(mount["source"], str(ADAPTER))
         service["volumes"].remove(mount)
+        from test_phpfpm_legacy_update import PHP85_IMAGE
+        from test_sogo_legacy_update import SECURITY_IMAGE
+        from test_watchdog_legacy_update import REVISION_B_IMAGE
+        for name, image in {"sogo": SECURITY_IMAGE, "php-fpm": PHP85_IMAGE,
+                            "watchdog": REVISION_B_IMAGE}.items():
+            before["services"][name + "-mailcow"]["image"] = image
+        # Only the Rspamd adapter is new since revision B; its exact mounts are checked separately.
+        revision_b = compose(run("git", "show", "a06b65745:docker-compose.yml"))
+        self.assertEqual(before["services"]["rspamd-mailcow"], revision_b["services"]["rspamd-mailcow"])
+        before["services"]["rspamd-mailcow"] = after["services"]["rspamd-mailcow"]
         self.assertEqual(before, after)
         rollback = compose(source, dockerapi_script="main.py")
         self.assertEqual(rollback["services"]["dockerapi-mailcow"]["command"], ["python", "main.py"])

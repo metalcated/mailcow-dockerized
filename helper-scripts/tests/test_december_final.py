@@ -17,11 +17,11 @@ DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-2@sha256:4b351795c1e08f52c6ea5de23054fb
 POST = "ghcr.io/mailcow/postfix:1.80@sha256:42d375c15eab3230f9c1f0f96698d7dc621dea6fe1bbb78293172f1ed312aad5"
 ACME = "ghcr.io/mailcow/acme:1.92@sha256:72e91064e311998d91246a656e4cc36a4e6fdb89e13434fd0d53ba090d892068"
 NET = "ghcr.io/mailcow/netfilter:1.64@sha256:a6c7f44c10c5edf01afa1bb155d1d42e2b04f81284a738a2d5643c834c33a143"
-NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-6@sha256:e20a63a072150b73737d484f9abd4d2ae0dbc47c3a2dc99b0dc9774dce2dd503"
+NEW_DOVE = "ghcr.io/mailcow/dovecot:2.3.21.1-7@sha256:c9e0cead4503801c1364f22bd9e9bd06359b6a1176280f8430da49ab3503f344"
 NEW_POST = "ghcr.io/mailcow/postfix:3.10.13-2@sha256:e09eb576c58bbb88d577192904275266d3f7520feed39811700991ade95e96ec"
 TLS = "ghcr.io/mailcow/postfix-tlspol:1.14.5@sha256:c5a1f0ddf348bcd74f5ef7049b1f005fe440e9e83a48ae0e90d7b27637dea209"
 NEW_ACME = "ghcr.io/mailcow/acme:2.00@sha256:60bb2831604cd8f2c959673658df79d35d3bf675eb2709c611617aefcabe46e3"
-NEW_NET = "ghcr.io/mailcow/netfilter:1.67@sha256:0a43e9918bff57da13788abe1d69693f77e5e46dfaff2667d97300a1d2aa9d22"
+NEW_NET = "ghcr.io/mailcow/netfilter:1.68@sha256:65e723da4b1ec3d2b9a2ad828947ceec0694725b9d9c3bb0d05c4e2543fcea92"
 
 ENABLED = os.getenv("MAILCOW_TEST_DECEMBER_RUNTIME") == "1"
 FIXTURES = ROOT / "helper-scripts/tests"
@@ -143,7 +143,7 @@ class MailDatabase(unittest.TestCase):
 
         def boot():
             return image_run(NEW_DOVE, r"""
-                mkdir -p /etc/dovecot/auth /etc/phpfpm /templates /etc/ssl/mail /mail_crypt /var/vmail_index
+                mkdir -p /etc/dovecot/auth /etc/sogo /etc/phpfpm /templates /etc/ssl/mail /mail_crypt /var/vmail_index
                 cp /src/dovecot.folders.conf /src/global_sieve_* /etc/dovecot/
                 cp /src/auth/passwd-verify.lua /etc/dovecot/auth/
                 touch /templates/quarantine.tpl /dev/console /etc/dovecot/extra.conf
@@ -155,6 +155,12 @@ class MailDatabase(unittest.TestCase):
                 printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/curl
                 chmod 755 /usr/local/bin/dig /usr/local/bin/curl
                 timeout 90 python3 /opt/legacy-dovecot.py /bin/true
+                for spec in /etc/sogo/sieve.creds:999 /etc/sogo/cron.creds:999 /etc/phpfpm/sogo-sso.pass:82 /etc/dovecot/dovecot-master.passwd:401 /etc/dovecot/sogo-sso.conf:401; do
+                  test "$(stat -c %u:%g:%a "${spec%:*}")" = "0:${spec#*:}:640"
+                done
+                test "$(doveconf -h auth_verbose_passwords)" = no
+                grep -Fq 'allow_nets=127.0.0.1/32,::1/128,172.22.1.248/32' /etc/dovecot/dovecot-master.passwd
+                test "$(wc -l < /etc/dovecot/dovecot-master.passwd)" -eq 1
                 doveconf -n >/dev/null
                 if grep -q mailbox_group /etc/dovecot/sql/dovecot-dict-sql-userdb.conf; then exit 1; fi
                 cmp /expected /usr/local/bin/trim_logs.sh
@@ -186,6 +192,16 @@ class MailDatabase(unittest.TestCase):
                 network="container:" + redis)
         self.assertIn("DB schema is 20112024_1105", boot())
         self.assertEqual(self.sql("SELECT is_running,success,exit_status FROM imapsync"), "0\t1\tOK")
+
+    def test_postfix_local_exception(self):
+        image_run(NEW_POST, """
+            test "$(postmap -q 'fixture@mailcow.local' regexp:/tmp/local.regexp)" = OK
+            for addr in 'box@example.test' 'box@mailcow.local.test' 'box@mailcowXlocal' 'a@b@mailcow.local'; do
+                status=0
+                postmap -q "$addr" regexp:/tmp/local.regexp || status=$?
+                test "$status" = 1
+            done
+        """, "-v", f"{ROOT}/data/conf/postfix/allow_mailcow_local.regexp:/tmp/local.regexp:ro")
 
     def test_postfix_generated_maps_upgrade_and_rollback(self):
         self.maps(POST, "before")

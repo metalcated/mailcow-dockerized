@@ -25,7 +25,8 @@ STAGE = "4d1a89d2"
 OCTOBER_ROLLBACK = "ghcr.io/mailcow/sogo:5.12.9-1"
 OLD_IMAGE = "ghcr.io/mailcow/sogo:5.12.12-1@sha256:dddbb48cbfbd0dd984953fd69e45ed3b33d157665f0ac3df9c0237876ebe8ae0"
 IMAGE = "ghcr.io/mailcow/sogo:5.12.13-1@sha256:f6b085494f4582ec069f529d9dd367c0d61134576bbf6bfe4103a5f97671901f"
-SECURITY_IMAGE = "ghcr.io/mailcow/sogo:5.12.14-1@sha256:38a7243e4b2c43fb48c67150cf1458bc7e3038c4135799bff1b857ef9d8ebab9"
+PRE_12B_IMAGE = "ghcr.io/mailcow/sogo:5.12.14-1@sha256:38a7243e4b2c43fb48c67150cf1458bc7e3038c4135799bff1b857ef9d8ebab9"
+SECURITY_IMAGE = "ghcr.io/mailcow/sogo:5.12.14-2@sha256:3ad02b607d84cbf11b513665a551bc33cbfb395e85eb6f6a77f5dd251d9d60eb"
 ASSETS = {
     "custom-theme.js": "js/theme.js",
     "custom-sogo.js": "js/custom-sogo.js",
@@ -75,9 +76,16 @@ class SogoComposeTests(unittest.TestCase):
         service = before["services"]["sogo-mailcow"]
         self.assertEqual(service["image"], IMAGE)
         self.assertEqual(compose(source, sogo_image=IMAGE), before)
-        service["image"] = SECURITY_IMAGE
+        service["image"] = PRE_12B_IMAGE
         self.assertEqual(compose(source), before)
         self.assertEqual(compose(source, sogo_image=""), before)
+
+    def test_12b_image_and_rollback(self):
+        source = (ROOT / "docker-compose.yml").read_text()
+        service = compose(source)["services"]["sogo-mailcow"]
+        self.assertEqual(service["image"], SECURITY_IMAGE)
+        service["image"] = PRE_12B_IMAGE
+        self.assertEqual(compose(source, sogo_image=PRE_12B_IMAGE)["services"]["sogo-mailcow"], service)
 
     def test_image_update_preserved_theme_at_rollout(self):
         for asset in ASSETS:
@@ -260,11 +268,13 @@ PY
     def test_generated_profile_and_copied_theme_match_previous_image(self):
         old = self.startup_fixture(OLD_IMAGE)
         previous = self.startup_fixture(IMAGE)
+        prior = self.startup_fixture(PRE_12B_IMAGE)
         new = self.startup_fixture(SECURITY_IMAGE)
-        for value in (old, previous, new):
+        for value in (old, previous, prior, new):
             self.assertTrue(value["plist"].pop("SOGoEncryptionKey"))
         self.assertEqual(old, previous)
-        self.assertEqual(previous, new)
+        self.assertEqual(previous, prior)
+        self.assertEqual(prior, new)
         profile = new["plist"]
         self.assertEqual(profile["SOGoTrustProxyAuthentication"], "YES")
         self.assertIn("172.22.1.250:143", profile["SOGoIMAPServer"])

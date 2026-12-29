@@ -181,6 +181,7 @@ $(document).ready(function() {
     $.ajax({
       url: "/inc/ajax/sieve_validation.php",
       type: "post",
+      headers: {"X-CSRF-Token": csrf_token},
       data: { script: script },
       complete: function(data) {
         var response = (data.responseText);
