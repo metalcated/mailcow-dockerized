@@ -6,6 +6,35 @@ The table covers the 15 [vendor advisories](https://github.com/mailcow/mailcow-d
 published from 2026-11-01 through this review, including disclosures fixed in
 earlier releases. It is not an inventory of all historical or dependency CVEs.
 
+## Revision B
+
+Reviewed 2026-12-29 against [2026-12b](https://github.com/mailcow/mailcow-dockerized/releases/tag/2026-12b)
+(`ef59675eb`). Track these separately from the earlier advisory inventory.
+
+| Vendor change | Fork | What to verify |
+| --- | --- | --- |
+| [SOGo and Dovecot #7866](https://github.com/mailcow/mailcow-dockerized/pull/7866) | `0c7432c17`, `d8e88654c` | SOGo 5.12.14-2, Dovecot 2.3.21.1-7 with the matching Python adapter. Check the running digests, copied browser assets, generated master restricted to loopback and SOGo, and fresh login. |
+| [Web and Rspamd #7863](https://github.com/mailcow/mailcow-dockerized/pull/7863) | `88b9c667a` | API authentication cannot grant a browser session. Require CSRF on session writes, mask sensitive API fields and honor delegated permissions and selected mailbox templates. This fork lacks the affected internal alias block and group service; keep recipient arrays JSON encoded. |
+| [Read-only quarantine #7864](https://github.com/mailcow/mailcow-dockerized/pull/7864) | `88b9c667a` | The legacy API uses queue IDs rather than stored qhashes. Verify list and detail responses omit action identifiers for read-only keys. Check authenticated UI details separately. |
+| [Port 588 #7865](https://github.com/mailcow/mailcow-dockerized/pull/7865) | `644b37cf2` | Exact internal SASL domain match, tested with the pinned Postfix image and regexp map. |
+
+Keep [the vendor Nginx guard](site.sogo-workaround.custom) under
+`data/conf/nginx/site.sogo-workaround.custom` during recovery. It is site-local;
+verify inclusion with Nginx configuration testing. Do not revert to an exposed
+service or restore an old master credential. Follow the [vendor guidance](https://mailcow.email/posts/2026/release-2026-12/)
+for any configured master password. Preserve prior logs privately before
+recreating services. Use a private umask for evidence and backups, but run
+checkout operations in a subshell with umask 022. Verify worker readability,
+nonempty login pages and expected redirects; HTTP status alone is insufficient.
+
+Additional pins: PHP extensions (`88b9c667a`), Netfilter 1.68 (`bdc6fc02b`)
+and Watchdog 2.15 (`447d88881`). Compare the existing host hooks, isolation,
+Redis rules and denylist before and after. The adapter still supports 2.14.
+Backup helper `105b7f270` stops on failed archives before retention.
+Run `test_12b_security`, `test_backup_credentials`, and the opt-in Docker
+fixtures in `test_php_web_handoff`, `test_sogo_legacy_update`,
+`test_december_final` and `test_watchdog_legacy_update` before deployment.
+
 ## Present in the reviewed source
 
 The upstream column is the vendor's first fixed release, not an installed

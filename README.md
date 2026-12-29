@@ -60,6 +60,17 @@ logo, dark logo and browser icon under **System settings > Options > Customize**
 These are saved in Redis, not supplied by a Git checkout. Back them up separately
 before replacing them. See the [UI checks and rollback notes](helper-scripts/maintenance/admin-ui-audit.md).
 
+### December 29, 2026 security backports
+
+This branch backports the applicable [2026-12b security changes](helper-scripts/maintenance/security-backports.md#revision-b).
+Use SOGo `5.12.14-2` and the matching Dovecot overlay, not just the base file.
+PHP-FPM is pinned to `8.5.14-2`, Watchdog to `2.15`. The port 588 exception
+is now an exact match. API keys are request-scoped, and authenticated browser
+writes require a CSRF token. JSON clients must send `Content-Type: application/json`.
+Backup retention runs only after successful archives. No schema upgrade or
+certificate management change is required. The December 17 acceptance results
+below describe that earlier release, not client acceptance of this update.
+
 ### December 17, 2026 release
 
 Production switched to `legacy` at [42a5dd46b](https://github.com/metalcated/mailcow-dockerized/commit/42a5dd46ba107973cf094d0cb28a3249bdcfe3d1).
@@ -95,10 +106,10 @@ was enabled.
 
 ### Compatibility overlays
 
-| Overlay (in load order) | Base tag | Deployed tag | What must travel with the image |
+| Overlay (in load order) | Base tag | Overlay tag | What must travel with the image |
 | --- | --- | --- | --- |
-| [Netfilter](helper-scripts/maintenance/legacy-compat/netfilter.yml) | `1.64` | `1.67` | Legacy login detection and firewall isolation adapters. Preserve Redis rules and bans. |
-| [Dovecot](helper-scripts/maintenance/legacy-compat/dovecot.yml) | `2.3.21.1-2` | `2.3.21.1-6` | Hash-checked entrypoint, local SQL authentication, socket-only worker settings, and the Ofelia Python sync job. |
+| [Netfilter](helper-scripts/maintenance/legacy-compat/netfilter.yml) | `1.64` | `1.68` | Legacy login detection and firewall isolation adapters. Preserve Redis rules and bans. |
+| [Dovecot](helper-scripts/maintenance/legacy-compat/dovecot.yml) | `2.3.21.1-2` | `2.3.21.1-7` | Hash-checked entrypoint, restricted internal master login, local SQL authentication, socket-only worker settings, and the Ofelia Python sync job. |
 | [Postfix](helper-scripts/maintenance/legacy-compat/postfix.yml) | `1.80` | `3.10.13-2` | Guarded startup, PHP cleanup event, `spamalias.permanent` and `alias.sender_allowed`. Update last. |
 
 **Before any pull, recreate or rollback**, follow the
