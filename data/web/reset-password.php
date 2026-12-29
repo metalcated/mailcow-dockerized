@@ -24,10 +24,10 @@ if (isset($_GET['token'])) {
   if (is_string($token) && preg_match('/^[A-F0-9]{6}(?:-[A-F0-9]{6}){4}$/D', $token)) {
     $digest = hash('sha256', $token);
     $username = reset_password('check', $digest);
-    if ($username && session_regenerate_id(true)) {
+    if ($username && ($stamp = mailcow_current_stamp('user', $username)) && session_regenerate_id(true)) {
       // A form or MFA challenge from an older link in another tab must no longer submit.
       $_SESSION['CSRF']['TOKEN'] = bin2hex(random_bytes(32));
-      $_SESSION['password_reset'] = ['digest' => $digest, 'username' => $username];
+      $_SESSION['password_reset'] = ['digest' => $digest, 'username' => $username, 'stamp' => $stamp];
       $methods = get_tfa($username)['additional'];
       if ($methods) {
         $_SESSION['pending_mailcow_cc_username'] = $username;

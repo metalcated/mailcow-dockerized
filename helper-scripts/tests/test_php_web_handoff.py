@@ -144,6 +144,7 @@ class PhpWebHandoff(unittest.TestCase):
         token = "123ABC-234BCD-345CDE-456DEF-ABCDEF"
         path = "reset-password.php?continue=1"
         self.sql("""
+            INSERT INTO domain (domain) VALUES ('one.test');
             REPLACE INTO mailbox (username,password,local_part,domain,attributes)
             VALUES ('reset@one.test','original','reset','one.test','{}');
             INSERT INTO tfa (username,key_id,authmech,secret,active)
@@ -191,10 +192,65 @@ class PhpWebHandoff(unittest.TestCase):
             self.assertIn('name="new_password"', self.request(path, jar=jar))
         self.assertEqual(self.sql("SELECT password FROM mailbox WHERE username='reset@one.test'"), "original")
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(sorted(pool.map(complete, ("first", "second"))), ["200", "302"])
+            # The loser either entered the locked transaction or was revoked at session load.
+            self.assertIn(sorted(pool.map(complete, ("first", "second"))), (["200", "302"], ["302", "401"]))
         self.assertEqual(self.sql("SELECT COUNT(*) FROM reset_password"), "0")
         self.assertNotEqual(complete("first"), "302")
         self.assertEqual(self.sql("SELECT COUNT(*) FROM mailbox WHERE username='reset@one.test' AND password LIKE '{BLF-CRYPT}%'"), "1")
+
+    def account_revocation(self):
+        user = "reader@one.test"
+        self.sql("""
+            INSERT INTO mailbox (username,password,local_part,domain,attributes)
+              SELECT 'reader@one.test',password,'reader','one.test','{}' FROM admin WHERE username='admin';
+        """)
+
+        def status(path, jar, *args):
+            return self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}", *args, jar=jar)
+
+        def login(jar, password):
+            self.request("index.php", jar=jar)
+            target = self.request("index.php", "-o", "/dev/null", "-w", "%{redirect_url}",
+                                  "-d", f"login_user={user}&pass_user={password}", jar=jar)
+            self.assertTrue(target.endswith("/user"), "Mailbox login failed")
+            return re.search(r"var csrf_token = '([a-f0-9]{64})'", self.request("user.php", jar=jar)).group(1)
+
+        def grant(jar, target=user):
+            headers = self.request("internal-auth", "-D", "-", "-o", "/dev/null",
+                                   "-H", "X-Original-URI: /SOGo/so/" + target + "/Mail/view", jar=jar)
+            self.assertTrue(headers.startswith("HTTP/1.1 200"))
+            return "X-User: " + target in headers
+
+        def change(old):
+            attributes = dict(user_old_pass=old, user_new_pass="Replacement9!Test", user_new_pass2="Replacement9!Test")
+            return status("json_api.php?query=edit/self", "reader", "-H", "X-CSRF-Token: " + csrf,
+                          "--data-urlencode", "attr=" + json.dumps(attributes))
+
+        csrf = login("reader", "fixture-only")
+        login("other-device", "fixture-only")
+        login("third-device", "fixture-only")
+        self.assertEqual(status("sogo-auth.php?login=" + user, "other-device"), "302")
+        self.assertTrue(grant("other-device"))
+        for target in (user, "reset@one.test"):
+            self.assertEqual(status("sogo-auth.php?login=" + target, "fixture"), "302")
+            self.assertTrue(grant("fixture", target))
+        self.assertEqual(change("incorrect"), "200")
+        self.assertTrue(grant("other-device"))
+        self.assertEqual(change("fixture-only"), "200")
+        self.assertFalse(grant("other-device"))
+        self.assertFalse(grant("fixture"))
+        self.assertTrue(grant("fixture", "reset@one.test"))
+        self.assertEqual(change("fixture-only"), "401")
+        self.assertEqual(status("user.php", "third-device"), "303")
+        self.assertEqual(status("admin.php", "fixture"), "200")
+        login("reader", "Replacement9!Test")
+        self.sql("UPDATE admin SET password='replaced' WHERE username='admin'")
+        self.assertFalse(grant("fixture", "reset@one.test"))
+        self.assertEqual(status("admin.php", "fixture"), "302")
+        self.assertEqual(status("json_api.php?query=get/domain/all", "fresh-3"), "401")
+        self.assertEqual(status("user.php", "reader"), "200")
+        self.sql("UPDATE domain SET active=0 WHERE domain='one.test'")
+        self.assertEqual(status("user.php", "reader"), "303")
 
     def test_upgrade_rollback_and_retry(self):
         # Leave the same MariaDB and Redis running throughout, as in production.
@@ -210,7 +266,7 @@ class PhpWebHandoff(unittest.TestCase):
                              "-v", f"{INI_DIR}/opcache-recommended.ini:/usr/local/etc/php/conf.d/opcache-recommended.ini:ro",
                              "-e", "DBNAME=fixture", "-e", "DBUSER=fixture", "-e", "DBPASS=fixture",
                              "-e", "REDISPASS=fixture", "-e", "MAILCOW_HOSTNAME=mail.example.test",
-                             "-e", "MAILCOW_PASS_SCHEME=BLF-CRYPT", "-e", "MASTER=y",
+                             "-e", "MAILCOW_PASS_SCHEME=BLF-CRYPT", "-e", "MASTER=y", "-e", "ALLOW_ADMIN_EMAIL_LOGIN=y",
                              "--entrypoint", "php-fpm", image, "-F", "-d", "session.save_handler=redis",
                              "-d", 'session.save_path="tcp://redis:6379?auth=fixture"')
             run("docker", "exec", php, "php", "/web/inc/init_db.inc.php")
@@ -247,6 +303,8 @@ class PhpWebHandoff(unittest.TestCase):
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
             self.assertTrue('id="admin-content"' in response, "Missing admin page")
             self.assertTrue('id="quarantinetable"' in self.request("quarantine.php"), "Missing quarantine page")
+            if index == 3:
+                self.account_revocation()
             # Stop just this PHP instance before reusing its network alias.
             run("docker", "stop", php)
             time.sleep(2)  # Wait for the one-second resolver cache to expire.

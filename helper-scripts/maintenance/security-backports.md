@@ -35,6 +35,35 @@ Run `test_12b_security`, `test_backup_credentials`, and the opt-in Docker
 fixtures in `test_php_web_handoff`, `test_sogo_legacy_update`,
 `test_december_final` and `test_watchdog_legacy_update` before deployment.
 
+## Account-specific browser revocation
+
+Mailcow checks the authenticated role, active account and current password
+verifier on the next request. The session contains a keyed fingerprint, not
+the verifier. A self-service change, administrator update or password reset
+invalidates all browser logins for that identity, including the initiating
+browser. Requests already in flight are not interrupted. A verifier rehash
+also counts as a change. Restoring the exact old verifier can make an
+unvisited session valid again; do not restore old credentials for rollback.
+
+The same check covers pending password-based MFA, open reset forms, both
+identities in a delegated login and Mailcow-issued SOGo grants. A changed
+target mailbox loses its grant without removing the administrator's other
+grants. This does not terminate native SOGo sessions or connected IMAP
+clients, rotate app passwords or API keys, or revoke OAuth tokens.
+
+Before first deployment, arrange a one-time Mailcow sign-in for existing
+users: old browser sessions have no trusted fingerprint. Rotating DBPASS
+also changes the key. Never enroll an unmarked session from the current
+password on first access. No Redis scan, flush or schema change is needed.
+Deploy all PHP files together. Reverting to pre-check code would stop
+enforcement, including for stale sessions that have not yet returned.
+Coordinate session invalidation separately before such a rollback.
+
+From `helper-scripts/tests`, run `python3 -B -m unittest test_admin_ip_access`
+and the isolated `MAILCOW_TEST_PHP_HANDOFF=1 python3 -B -m unittest test_php_web_handoff`
+with cached fixture images. Test the new and old PHP versions against the
+same disposable Redis and MariaDB. Never use a production password for this.
+
 ## Present in the reviewed source
 
 The upstream column is the vendor's first fixed release, not an installed

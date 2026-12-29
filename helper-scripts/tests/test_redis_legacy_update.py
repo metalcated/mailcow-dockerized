@@ -57,6 +57,11 @@ class RedisComposeTests(unittest.TestCase):
                     expected = "bfde17c9c"  # Standalone U2F bootstrap retired.
                 original = subprocess.check_output(["git", "show", expected + ":" + path], cwd=ROOT)
                 if path == "data/web/inc/sessions.inc.php":
+                    original = original.replace(b"mailcow_enforce_admin_session_ip();",
+                        b"mailcow_enforce_admin_session_ip();\nmailcow_enforce_session_credentials();")
+                    original = original.replace(b'    unset($_SESSION["dual-login"]);',
+                        b"    $_SESSION['mailcow_cc_stamp'] = $_SESSION['dual-login']['stamp'];\n" +
+                        b'    unset($_SESSION["dual-login"]);')
                     original = original.replace(b"  ini_set('session.gc_maxlifetime'",
                         b"  ini_set('session.use_strict_mode', '1');\n  ini_set('session.cookie_samesite', 'Lax');\n  ini_set('session.gc_maxlifetime'")
                     original = original.replace(b"if (isset($_SESSION['mailcow_cc_role']) && !session_check()) {",

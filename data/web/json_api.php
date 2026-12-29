@@ -384,12 +384,14 @@ if (isset($_GET['query'])) {
             exit;
           }
           $role = fido2_login_role($process_fido2['username']);
-          if (!$role || !session_regenerate_id(true)) {
+          if (!$role || !($stamp = mailcow_current_stamp($role, $process_fido2['username'])) || !session_regenerate_id(true)) {
             session_unset();
             session_destroy();
             echo json_encode($return);
             exit;
           }
+          clear_pending_auth();
+          mailcow_bind_login($stamp);
           $_SESSION["mailcow_cc_role"] = $role;
           mailcow_enforce_admin_session_ip();
           $_SESSION["mailcow_cc_username"] = $process_fido2['username'];

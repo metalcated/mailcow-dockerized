@@ -3,6 +3,7 @@ use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\SMTP;
 use PHPMailer\PHPMailer\Exception;
 require_once __DIR__ . '/admin-access.inc.php';
+require_once __DIR__ . '/session-credentials.inc.php';
 function is_valid_regex($exp) {
   return @preg_match($exp, '') !== false;
 }
@@ -810,7 +811,8 @@ function verify_hash($hash, $password) {
   }
   return false;
 }
-function check_login($user, $pass, $app_passwd_data = false) {
+function check_login($user, $pass, $app_passwd_data = false, &$stamp = null) {
+  $stamp = null;
   global $pdo;
   global $redis;
   global $imap_server;
@@ -835,6 +837,7 @@ function check_login($user, $pass, $app_passwd_data = false) {
   foreach ($rows as $row) {
     // verify password
     if (verify_hash($row['password'], $pass) && mailcow_admin_ip_allowed()) {
+      if (func_num_args() >= 4) $stamp = mailcow_credential_stamp('admin', $user, $row['password']);
       // check for tfa authenticators
       $authenticators = get_tfa($user);
       if (isset($authenticators['additional']) && is_array($authenticators['additional']) && count($authenticators['additional']) > 0) {
@@ -874,6 +877,7 @@ function check_login($user, $pass, $app_passwd_data = false) {
   foreach ($rows as $row) {
     // verify password
     if (verify_hash($row['password'], $pass) !== false && mailcow_admin_ip_allowed()) {
+      if (func_num_args() >= 4) $stamp = mailcow_credential_stamp('domainadmin', $user, $row['password']);
       // check for tfa authenticators
       $authenticators = get_tfa($user);
       if (isset($authenticators['additional']) && is_array($authenticators['additional']) && count($authenticators['additional']) > 0) {
@@ -942,6 +946,7 @@ function check_login($user, $pass, $app_passwd_data = false) {
     // verify password
     if (verify_hash($row['password'], $pass) !== false) {
       if (!array_key_exists("app_passwd_id", $row)){
+        if (func_num_args() >= 4) $stamp = mailcow_credential_stamp('user', $user, $row['password']);
         // password is not a app password
         // check for tfa authenticators
         $authenticators = get_tfa($user);
@@ -2338,7 +2343,7 @@ function uuid4() {
 function clear_pending_auth() {
   unset($_SESSION['pending_pw_reset_token'], $_SESSION['pending_pw_new_password'],
     $_SESSION['password_reset'], $_SESSION['pending_mailcow_cc_username'],
-    $_SESSION['pending_mailcow_cc_role'], $_SESSION['pending_tfa_methods']);
+    $_SESSION['pending_mailcow_cc_role'], $_SESSION['pending_mailcow_cc_stamp'], $_SESSION['pending_tfa_methods']);
 }
 
 function reset_password($action, $data = null) {
@@ -2528,9 +2533,10 @@ function reset_password($action, $data = null) {
       $pdo->beginTransaction();
       try {
         // Serialize all links for this mailbox. Recheck factors and expiry under lock.
-        $stmt = $pdo->prepare("SELECT username FROM mailbox WHERE username = ? AND active = 1 FOR UPDATE");
+        $stmt = $pdo->prepare("SELECT password FROM mailbox WHERE username = ? AND active = 1 FOR UPDATE");
         $stmt->execute([$username]);
-        $active = $stmt->fetchColumn();
+        $verifier = $stmt->fetchColumn();
+        $active = is_string($verifier) && hash_equals(mailcow_credential_stamp('user', $username, $verifier), $reset['stamp'] ?? '');
         $stmt = $pdo->prepare("SELECT id FROM tfa WHERE username = ? AND active = 1 FOR UPDATE");
         $stmt->execute([$username]);
         $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
