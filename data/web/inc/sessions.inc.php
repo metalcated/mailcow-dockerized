@@ -2,6 +2,8 @@
 // Start session
 if (session_status() !== PHP_SESSION_ACTIVE) {
   ini_set("session.cookie_httponly", 1);
+  ini_set('session.use_strict_mode', '1');
+  ini_set('session.cookie_samesite', 'Lax');
   ini_set('session.gc_maxlifetime', $SESSION_LIFETIME);
 }
 
@@ -107,7 +109,8 @@ if (!empty($_SERVER['HTTP_X_API_KEY'])) {
 // Enforce after current API-key verification, before any authenticated action.
 mailcow_enforce_admin_session_ip();
 
-if (isset($_SESSION['mailcow_cc_role']) && !session_check()) {
+if ((isset($_SESSION['mailcow_cc_role']) || isset($_POST['pw_reset']) ||
+     (isset($_SESSION['password_reset']) && isset($_POST['verify_tfa_login']))) && !session_check()) {
   http_response_code(403);
   exit;
 }

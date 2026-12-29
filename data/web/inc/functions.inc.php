@@ -95,13 +95,13 @@ function ip_acl($ip, $networks) {
   }
   return false;
 }
-function hash_password($password) {
+function hash_password($password, $allow_import = true) {
   // default_pass_scheme is determined in vars.inc.php (or corresponding local file)
   // in case default pass scheme is not defined, falling back to BLF-CRYPT.
   global $default_pass_scheme;
   $pw_hash = NULL;
   // support pre-hashed passwords
-  if (preg_match('/^{(ARGON2I|ARGON2ID|BLF-CRYPT|CLEAR|CLEARTEXT|CRYPT|DES-CRYPT|LDAP-MD5|MD5|MD5-CRYPT|PBKDF2|PLAIN|PLAIN-MD4|PLAIN-MD5|PLAIN-TRUNC|PLAIN-TRUNC|SHA|SHA1|SHA256|SHA256-CRYPT|SHA512|SHA512-CRYPT|SMD5|SSHA|SSHA256|SSHA512)}/i', $password)) {
+  if ($allow_import && preg_match('/^{(ARGON2I|ARGON2ID|BLF-CRYPT|CLEAR|CLEARTEXT|CRYPT|DES-CRYPT|LDAP-MD5|MD5|MD5-CRYPT|PBKDF2|PLAIN|PLAIN-MD4|PLAIN-MD5|PLAIN-TRUNC|PLAIN-TRUNC|SHA|SHA1|SHA256|SHA256-CRYPT|SHA512|SHA512-CRYPT|SMD5|SSHA|SSHA256|SSHA512)}/i', $password)) {
     $pw_hash = $password;
   }
   else {
@@ -1907,33 +1907,7 @@ function verify_tfa_token($username, $_data) {
                 return false;
             }
 
-            $stmt = $pdo->prepare("SELECT `superadmin` FROM `admin` WHERE `username` = :username");
-            $stmt->execute(array(':username' => $process_webauthn['username']));
-            $obj_props = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($obj_props['superadmin'] === 1) {
-              $_SESSION["mailcow_cc_role"] = "admin";
-            }
-            elseif ($obj_props['superadmin'] === 0) {
-              $_SESSION["mailcow_cc_role"] = "domainadmin";
-            }
-            else {
-              $stmt = $pdo->prepare("SELECT `username` FROM `mailbox` WHERE `username` = :username");
-              $stmt->execute(array(':username' => $process_webauthn['username']));
-              $row = $stmt->fetch(PDO::FETCH_ASSOC);
-              if (!empty($row['username'])) {
-                $_SESSION["mailcow_cc_role"] = "user";
-              } else {
-                $_SESSION['return'][] =  array(
-                  'type' => 'danger',
-                  'log' => array(__FUNCTION__, $username, '*'),
-                  'msg' => array('webauthn_role_failed')
-                );
-                return false;
-              }
-            }
-
-            mailcow_enforce_admin_session_ip();
-            $_SESSION["mailcow_cc_username"] = $process_webauthn['username'];
+            // Only the login handler can grant a role. A reset challenge never signs in.
             $_SESSION['tfa_id'] = $process_webauthn['id'];
             $_SESSION['authReq'] = null;
             unset($_SESSION["challenge"]);
@@ -2361,6 +2335,12 @@ function uuid4() {
 
   return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
 }
+function clear_pending_auth() {
+  unset($_SESSION['pending_pw_reset_token'], $_SESSION['pending_pw_new_password'],
+    $_SESSION['password_reset'], $_SESSION['pending_mailcow_cc_username'],
+    $_SESSION['pending_mailcow_cc_role'], $_SESSION['pending_tfa_methods']);
+}
+
 function reset_password($action, $data = null) {
   global $pdo;
   global $redis;
@@ -2374,15 +2354,13 @@ function reset_password($action, $data = null) {
 
   switch ($action) {
     case 'check':
-      $token = $data;
-
-      $stmt = $pdo->prepare("SELECT `t1`.`username` FROM `reset_password` AS `t1` JOIN `mailbox` AS `t2` ON `t1`.`username` = `t2`.`username` WHERE `t1`.`token` = :token AND `t1`.`created` > DATE_SUB(NOW(), INTERVAL :lifetime MINUTE) AND `t2`.`active` = 1;");
-      $stmt->execute(array(
-        ':token' => preg_replace('/[^a-zA-Z0-9-]/', '', $token),
-        ':lifetime' => $PW_RESET_TOKEN_LIFETIME
-      ));
-      $return = $stmt->fetch(PDO::FETCH_ASSOC);
-      return empty($return['username']) ? false : $return['username'];
+      if (!is_string($data) || !preg_match('/^[a-f0-9]{64}$/D', $data)) return false;
+      $stmt = $pdo->prepare("SELECT r.username FROM reset_password r
+        JOIN mailbox m ON m.username = r.username
+        WHERE SHA2(r.token, 256) = :digest AND m.active = 1
+          AND r.created > DATE_SUB(NOW(), INTERVAL :lifetime MINUTE)");
+      $stmt->execute([':digest' => $data, ':lifetime' => $PW_RESET_TOKEN_LIFETIME]);
+      return $stmt->fetchColumn();
     break;
     case 'issue':
       $username = $data;
@@ -2532,67 +2510,55 @@ function reset_password($action, $data = null) {
       );
     break;
     case 'reset':
-      $token = $data['token'];
-      $new_password = $data['new_password'];
-      $new_password2 = $data['new_password2'];
-      $username = $data['username'];
-      $check_tfa = $data['check_tfa'];
-
-      if (!$username || !$token) {
-        $_SESSION['return'][] = array(
-          'type' => 'danger',
-          'log' => array(__FUNCTION__, $action, $_data_log),
-          'msg' => 'invalid_reset_token'
-        );
+      $reset = $_SESSION['password_reset'] ?? null;
+      if (!$reset || isset($_SESSION['mailcow_cc_role']) || isset($_SESSION['pending_mailcow_cc_username'])
+          || reset_password('check', $reset['digest']) !== $reset['username']) {
+        $_SESSION['return'][] = ['type' => 'danger', 'msg' => 'invalid_reset_token'];
         return false;
       }
-
-      # check new password
-      if (!password_check($new_password, $new_password2)) {
+      $username = $reset['username'];
+      $password = $data['new_password'] ?? null;
+      $confirmation = $data['new_password2'] ?? null;
+      if (!is_string($password) || $password !== $confirmation) {
+        $_SESSION['return'][] = ['type' => 'danger', 'msg' => 'password_mismatch'];
         return false;
       }
-
-      if ($check_tfa){
-        // check for tfa authenticators
-        $authenticators = get_tfa($username);
-        if (isset($authenticators['additional']) && is_array($authenticators['additional']) && count($authenticators['additional']) > 0) {
-          $_SESSION['pending_mailcow_cc_username'] = $username;
-          $_SESSION['pending_pw_reset_token'] = $token;
-          $_SESSION['pending_pw_new_password'] = $new_password;
-          $_SESSION['pending_tfa_methods'] = $authenticators['additional'];
-          $_SESSION['return'][] =  array(
-            'type' => 'info',
-            'log' => array(__FUNCTION__, $user, '*'),
-            'msg' => 'awaiting_tfa_confirmation'
-          );
+      if (!password_check($password, $confirmation)) return false;
+      $hash = hash_password($password, false);
+      $pdo->beginTransaction();
+      try {
+        // Serialize all links for this mailbox. Recheck factors and expiry under lock.
+        $stmt = $pdo->prepare("SELECT username FROM mailbox WHERE username = ? AND active = 1 FOR UPDATE");
+        $stmt->execute([$username]);
+        $active = $stmt->fetchColumn();
+        $stmt = $pdo->prepare("SELECT id FROM tfa WHERE username = ? AND active = 1 FOR UPDATE");
+        $stmt->execute([$username]);
+        $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $stmt = $pdo->prepare("DELETE FROM reset_password WHERE username = :user AND SHA2(token,256) = :digest
+          AND created > DATE_SUB(NOW(), INTERVAL :lifetime MINUTE)");
+        $stmt->execute([':user' => $username, ':digest' => $reset['digest'], ':lifetime' => $PW_RESET_TOKEN_LIFETIME]);
+        if (!$active || $stmt->rowCount() !== 1 ||
+            (($ids || isset($reset['factor'])) && !in_array($reset['factor'] ?? null, $ids, true))) {
+          $pdo->rollBack();
+          clear_pending_auth();
+          $_SESSION['return'][] = ['type' => 'danger', 'msg' => 'invalid_reset_token'];
           return false;
         }
+        $stmt = $pdo->prepare("UPDATE mailbox SET password = :password,
+          attributes = JSON_SET(attributes, '$.passwd_update', NOW()) WHERE username = :user AND active = 1");
+        $stmt->execute([':password' => $hash, ':user' => $username]);
+        if ($stmt->rowCount() !== 1) throw new RuntimeException('Password update failed');
+        $pdo->prepare("DELETE FROM reset_password WHERE username = ?")->execute([$username]);
+        $pdo->commit();
+      } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        clear_pending_auth();
+        $_SESSION['return'][] = ['type' => 'danger', 'msg' => 'temp_error'];
+        return false;
       }
-
-      # set new password
-      $password_hashed = hash_password($new_password);
-      $stmt = $pdo->prepare("UPDATE `mailbox` SET
-        `password` = :password_hashed,
-        `attributes` = JSON_SET(`attributes`, '$.passwd_update', NOW())
-        WHERE `username` = :username");
-      $stmt->execute(array(
-        ':password_hashed' => $password_hashed,
-        ':username' => $username
-      ));
-
-      // perform cleanup
-      $stmt = $pdo->prepare("DELETE FROM `reset_password` WHERE `username` = :username;");
-      $stmt->execute(array(
-        ':username' => $username
-      ));
-
+      clear_pending_auth();
       update_sogo_static_view($username);
-
-      $_SESSION['return'][] = array(
-        'type' => 'success',
-        'log' => array(__FUNCTION__, $action, $_data_log),
-        'msg' => 'password_changed_success'
-      );
+      $_SESSION['return'][] = ['type' => 'success', 'log' => [__FUNCTION__, $action, '*'], 'msg' => 'password_changed_success'];
       return true;
     break;
     case 'get_notification':
@@ -2625,6 +2591,8 @@ function reset_password($action, $data = null) {
       return $settings;
     break;
     case 'send_mail':
+      // Notification bodies and subjects may contain the reset link.
+      $_data_log = '*';
       $from = $data['from'];
       $to = $data['to'];
       $text = $data['text'];

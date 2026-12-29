@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from test_nginx_legacy_update import SECURITY_IMAGE as NGINX
 from test_phpfpm_legacy_update import INI_DIR, LEGACY_IMAGE, PHP85_IMAGE, ROOT, run
@@ -139,6 +140,62 @@ class PhpWebHandoff(unittest.TestCase):
         self.assertEqual(status("admin.php", *header, jar="key"), "403")
         self.assertEqual(json.loads(self.request(path))["qid"], "TESTQUEUE")
 
+    def reset_flow(self, php):
+        token = "123ABC-234BCD-345CDE-456DEF-ABCDEF"
+        path = "reset-password.php?continue=1"
+        self.sql("""
+            REPLACE INTO mailbox (username,password,local_part,domain,attributes)
+            VALUES ('reset@one.test','original','reset','one.test','{}');
+            INSERT INTO tfa (username,key_id,authmech,secret,active)
+            VALUES ('reset@one.test','test','totp','JBSWY3DPEHPK3PXP',1);
+        """)
+        factor = self.sql("SELECT id FROM tfa WHERE username='reset@one.test'")
+        def issue():
+            self.sql(f"INSERT INTO reset_password (username,token) VALUES ('reset@one.test','{token}')")
+
+        def begin(jar):
+            target = self.request("reset-password.php?token=" + token, "-o", "/dev/null",
+                                  "-w", "%{redirect_url}", jar=jar)
+            self.assertTrue(target.endswith("/reset-password?continue=1"))
+            page = self.request(path, jar=jar)
+            self.assertNotIn(token, page)
+            self.assertNotIn('name="new_password"', page)
+            self.assertIn('name="verify_tfa_login"', page)
+            return re.search(r"var csrf_token = '([a-f0-9]{64})'", page).group(1)
+
+        def complete(jar):
+            return self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}",
+                                "-d", "pw_reset=1&new_password=TestOnly9!Password&new_password2=TestOnly9!Password"
+                                "&csrf_token=" + tokens[jar], jar=jar)
+
+        issue()
+        tokens = {"cancel": begin("cancel")}
+        self.request("reset-password.php?cancel_tfa_login=1", jar="cancel")
+        self.assertNotEqual(complete("cancel"), "302")
+        tokens["expired"] = begin("expired")
+        self.sql("UPDATE reset_password SET created='2001-01-01'")
+        self.assertNotEqual(complete("expired"), "302")
+        issue()
+        for jar in ("first", "second"):
+            tokens[jar] = begin(jar)
+            self.assertEqual(self.request(path, "--no-fail", "-o", "/dev/null", "-w", "%{http_code}",
+                                          "-d", "pw_reset=1", jar=jar), "403")
+            self.assertNotEqual(complete(jar), "302")
+            otp = run("docker", "exec", php, "php", "-r", r"""
+                require '/web/inc/lib/vendor/autoload.php';
+                echo (new RobThree\Auth\TwoFactorAuth())->getCode('JBSWY3DPEHPK3PXP');
+            """).strip()
+            self.assertEqual(self.request(path, "-o", "/dev/null", "-w", "%{http_code}",
+                "-d", f"verify_tfa_login=1&tfa_method=totp&id={factor}&token={otp}&csrf_token={tokens[jar]}",
+                jar=jar), "303")
+            self.assertIn('name="new_password"', self.request(path, jar=jar))
+        self.assertEqual(self.sql("SELECT password FROM mailbox WHERE username='reset@one.test'"), "original")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(complete, ("first", "second"))), ["200", "302"])
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM reset_password"), "0")
+        self.assertNotEqual(complete("first"), "302")
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM mailbox WHERE username='reset@one.test' AND password LIKE '{BLF-CRYPT}%'"), "1")
+
     def test_upgrade_rollback_and_retry(self):
         # Leave the same MariaDB and Redis running throughout, as in production.
         for index, image in enumerate((LEGACY_IMAGE, PHP85_IMAGE, LEGACY_IMAGE, PHP85_IMAGE)):
@@ -184,6 +241,8 @@ class PhpWebHandoff(unittest.TestCase):
             self.footer()
             self.disconnect()
             self.session_controls()
+            if index == 1:
+                self.reset_flow(php)
             response = self.request("admin.php", "-w", "%{http_code}")
             self.assertEqual(response[-3:], "200", f"Existing session failed at step {index}")
             self.assertTrue('id="admin-content"' in response, "Missing admin page")
