@@ -33,7 +33,7 @@ if (!$is_internal_auth && isset($_GET['disconnect'])) {
       http_response_code(503);
       exit;
     }
-    unset($_SESSION[$session_var_user_allowed], $_SESSION[$session_var_pass]);
+    unset($_SESSION[$session_var_user_allowed], $_SESSION[$session_var_pass], $_SESSION['sogo-sso-stamps']);
     if (!session_write_close()) {
       http_response_code(503);
       exit;
@@ -100,6 +100,12 @@ elseif (isset($_GET['login'])) {
           header("Location: /");
           exit;
         }
+        $stamp = mailcow_current_stamp('user', $login);
+        if (!$stamp) {
+          http_response_code(403);
+          exit;
+        }
+        $_SESSION['sogo-sso-stamps'][$login] = $stamp;
         // load master password
         $sogo_sso_pass = file_get_contents("/etc/sogo-sso/sogo-sso.pass");
         // register username and password in session
@@ -152,6 +158,14 @@ elseif ($is_gui_auth) {
         is_array($_SESSION[$session_var_user_allowed] ?? null) &&
         in_array($email, $_SESSION[$session_var_user_allowed], true)
     ) {
+      // A delegated grant belongs to both the browser owner and the target mailbox.
+      if (!isset($_SESSION['mailcow_cc_role']) ||
+          !mailcow_stamp_valid('user', $email, $_SESSION['sogo-sso-stamps'][$email] ?? null)) {
+        unset($_SESSION['sogo-sso-stamps'][$email]);
+        $_SESSION[$session_var_user_allowed] = array_values(array_diff($_SESSION[$session_var_user_allowed], [$email]));
+        if (!$_SESSION[$session_var_user_allowed]) unset($_SESSION[$session_var_pass]);
+        break;
+      }
       $username = $email;
       $password = $_SESSION[$session_var_pass];
       header("X-User: $username");

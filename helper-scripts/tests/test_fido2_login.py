@@ -28,6 +28,8 @@ INSERT INTO mailbox VALUES
   ('meeting@one.test','one.test','location',1,'{}'),
   ('equipment@one.test','one.test','thing',1,'{}'),
   ('team@one.test','one.test','group',1,'{}');
+ALTER TABLE admin ADD password varchar(255) NOT NULL DEFAULT 'fixture';
+ALTER TABLE mailbox ADD password varchar(255) NOT NULL DEFAULT 'fixture';
 CREATE TABLE fido2 (username varchar(255), credentialId blob, credentialPublicKey text,
   certificateSubject text, active tinyint DEFAULT 1);
 INSERT INTO fido2 (username,credentialId,credentialPublicKey)
@@ -44,6 +46,7 @@ $_SERVER = ['REQUEST_METHOD'=>'POST', 'REQUEST_URI'=>'/api/v1/process/fido2-args
             'HTTP_CONTENT_TYPE'=>'', 'HTTP_ORIGIN'=>''];
 $_GET = ['query'=>'process/fido2-args'];
 require '/inc/vars.inc.php';
+$database_pass = 'fixture';
 require '/inc/functions.inc.php';
 $ADMIN_IP_ALLOWLIST = ['192.0.2.0/24'];
 $pdo = new PDO('mysql:host=127.0.0.1;dbname=fixture;charset=utf8mb4', 'root', '',

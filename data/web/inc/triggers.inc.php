@@ -3,8 +3,9 @@
 if (!empty($_GET['sso_token']) && mailcow_admin_ip_allowed()) {
   $username = domain_admin_sso('check', $_GET['sso_token']);
 
-  if ($username !== false) {
-    session_regenerate_id(true);
+  if ($username !== false && ($stamp = mailcow_current_stamp('domainadmin', $username)) && session_regenerate_id(true)) {
+    clear_pending_auth();
+    mailcow_bind_login($stamp);
     $_SESSION['mailcow_cc_username'] = $username;
     $_SESSION['mailcow_cc_role'] = 'domainadmin';
     header('Location: /mailbox');
@@ -25,6 +26,7 @@ if (isset($_POST['pw_reset'])) {
 if (isset($_POST['verify_tfa_login'])) {
   $pending = $_SESSION['pending_mailcow_cc_username'] ?? null;
   $role = $_SESSION['pending_mailcow_cc_role'] ?? null;
+  $stamp = $_SESSION['pending_mailcow_cc_stamp'] ?? null;
   $reset = $_SESSION['password_reset'] ?? null;
   $verified = verify_tfa_login($pending, $_POST);
   clear_pending_auth();
@@ -37,7 +39,8 @@ if (isset($_POST['verify_tfa_login'])) {
       header('Location: /reset-password?continue=1', true, 303);
       exit;
     }
-    if (!$reset && in_array($role, ['admin', 'domainadmin', 'user'], true)) {
+    if (!$reset && $stamp && in_array($role, ['admin', 'domainadmin', 'user'], true)) {
+      mailcow_bind_login($stamp);
       $_SESSION['mailcow_cc_username'] = $pending;
       $_SESSION['mailcow_cc_role'] = $role;
       mailcow_enforce_admin_session_ip();
@@ -62,7 +65,12 @@ if (isset($_POST["quick_delete"])) {
 if (isset($_POST["login_user"]) && isset($_POST["pass_user"])) {
   clear_pending_auth();
 	$login_user = strtolower(trim($_POST["login_user"]));
-	$as = check_login($login_user, $_POST["pass_user"]);
+  $as = check_login($login_user, $_POST["pass_user"], false, $stamp);
+  if ($as === 'pending') {
+    $_SESSION['pending_mailcow_cc_stamp'] = $stamp;
+  } elseif (in_array($as, ['admin', 'domainadmin', 'user'], true)) {
+    mailcow_bind_login($stamp);
+  }
 
 	if ($as == "admin") {
     session_regenerate_id(true);
@@ -102,7 +110,8 @@ if (isset($_POST["login_user"]) && isset($_POST["pass_user"])) {
     unset($_SESSION['pending_mailcow_cc_role']);
     unset($_SESSION['pending_tfa_methods']);
 		unset($_SESSION['mailcow_cc_username']);
-		unset($_SESSION['mailcow_cc_role']);
+    unset($_SESSION['mailcow_cc_role'], $_SESSION['mailcow_cc_stamp'], $_SESSION['dual-login'],
+      $_SESSION['sogo-sso-stamps'], $_SESSION['sogo-sso-user-allowed'], $_SESSION['sogo-sso-pass']);
 	} else {
     session_regenerate_id(true);
   }
@@ -112,7 +121,9 @@ if (isset($_SESSION['mailcow_cc_role']) && (isset($_SESSION['acl']['login_as']) 
 	if (isset($_GET["duallogin"])) {
     $duallogin = html_entity_decode(rawurldecode($_GET["duallogin"]));
     if (filter_var($duallogin, FILTER_VALIDATE_EMAIL)) {
-      if (!empty(mailbox('get', 'mailbox_details', $duallogin))) {
+      if (!empty(mailbox('get', 'mailbox_details', $duallogin)) && ($stamp = mailcow_current_stamp('user', $duallogin))) {
+        $_SESSION["dual-login"]["stamp"] = $_SESSION['mailcow_cc_stamp'];
+        $_SESSION['mailcow_cc_stamp'] = $stamp;
         $_SESSION["dual-login"]["username"] = $_SESSION['mailcow_cc_username'];
         $_SESSION["dual-login"]["role"]     = $_SESSION['mailcow_cc_role'];
         $_SESSION['mailcow_cc_username']    = $duallogin;
@@ -121,7 +132,9 @@ if (isset($_SESSION['mailcow_cc_role']) && (isset($_SESSION['acl']['login_as']) 
       }
     }
     else {
-      if (!empty(domain_admin('details', $duallogin))) {
+      if (!empty(domain_admin('details', $duallogin)) && ($stamp = mailcow_current_stamp('domainadmin', $duallogin))) {
+        $_SESSION["dual-login"]["stamp"] = $_SESSION['mailcow_cc_stamp'];
+        $_SESSION['mailcow_cc_stamp'] = $stamp;
         $_SESSION["dual-login"]["username"] = $_SESSION['mailcow_cc_username'];
         $_SESSION["dual-login"]["role"]     = $_SESSION['mailcow_cc_role'];
         $_SESSION['mailcow_cc_username']    = $duallogin;

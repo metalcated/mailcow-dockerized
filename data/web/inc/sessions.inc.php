@@ -108,6 +108,7 @@ if (!empty($_SERVER['HTTP_X_API_KEY'])) {
 
 // Enforce after current API-key verification, before any authenticated action.
 mailcow_enforce_admin_session_ip();
+mailcow_enforce_session_credentials();
 
 if ((isset($_SESSION['mailcow_cc_role']) || isset($_POST['pw_reset']) ||
      (isset($_SESSION['password_reset']) && isset($_POST['verify_tfa_login']))) && !session_check()) {
@@ -120,6 +121,7 @@ if (isset($_POST["logout"])) {
   if (isset($_SESSION["dual-login"])) {
     $_SESSION["mailcow_cc_username"] = $_SESSION["dual-login"]["username"];
     $_SESSION["mailcow_cc_role"] = $_SESSION["dual-login"]["role"];
+    $_SESSION['mailcow_cc_stamp'] = $_SESSION['dual-login']['stamp'];
     unset($_SESSION["dual-login"]);
     header("Location: /mailbox");
     exit();

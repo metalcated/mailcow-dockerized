@@ -33,6 +33,7 @@ $redis->connect('127.0.0.1', 6379);
 $user = 'fixture@example.test';
 $key = 'TFA_FAILS_' . $user;
 $_SESSION = ['pending_mailcow_cc_username'=>$user, 'pending_mailcow_cc_role'=>'user'];
+$_SESSION['pending_mailcow_cc_stamp'] = 'fixture';
 $tfa = new RobThree\Auth\TwoFactorAuth($OTP_LABEL, 6, 30, 'sha1');
 $secret = $tfa->createSecret();
 $valid = ['verify_tfa_login'=>1, 'tfa_method'=>'totp', 'id'=>1, 'token'=>$tfa->getCode($secret)];

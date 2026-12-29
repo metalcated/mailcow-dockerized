@@ -22,6 +22,9 @@ BOOT = r'''
 eval(base64_decode('REMOTE_IP'));
 $functions = base64_decode('FUNCTIONS');
 $functions = str_replace("require_once __DIR__ . '/admin-access.inc.php';", '', $functions);
+$functions = str_replace("require_once __DIR__ . '/session-credentials.inc.php';", '', $functions);
+$database_pass = 'fixture';
+eval('?>' . base64_decode('BINDINGS'));
 eval('?>' . base64_decode('POLICY'));
 eval('?>' . $functions);
 class FixtureStatement {
@@ -39,6 +42,7 @@ class FixtureStatement {
     return [];
   }
   function fetch($mode = null) {
+    if (str_starts_with($this->sql, 'SELECT password FROM admin') || str_starts_with($this->sql, 'SELECT mailbox.password')) return ['password'=>$GLOBALS['fixture_hash']];
     if (strpos($this->sql, 'SELECT `superadmin`, `active` FROM `admin`') !== false) return $GLOBALS['fixture_role'] === 'user' ? false : ['active'=>1, 'superadmin'=>$GLOBALS['fixture_role'] === 'admin' ? 1 : 0];
     if (strpos($this->sql, 'SELECT `mailbox`.`attributes` FROM `mailbox`') !== false) return ['attributes'=>'{}'];
     if (strpos($this->sql, 'FROM `api`') !== false) return ['api_key'=>'fictional', 'skip_ip_check'=>0, 'allow_from'=>$GLOBALS['fixture_api_ip'] ?? $_SERVER['REMOTE_ADDR'], 'access'=>$GLOBALS['fixture_api_access'] ?? 'ro'];
@@ -53,7 +57,7 @@ $ADMIN_IP_ALLOWLIST = ['192.0.2.0/24', '198.51.100.0/25', '203.0.113.24'];
 $ADMIN_IP_API_ALLOWLIST = ['127.0.0.1', '::1', '192.0.2.250'];
 $_SERVER = ['REMOTE_ADDR'=>'203.0.113.90','REQUEST_METHOD'=>'GET','REQUEST_URI'=>'/admin','HTTP_USER_AGENT'=>'fixture','HTTPS'=>'on'];
 $_SESSION = []; $_POST = []; $_GET = []; $_FILES = [];
-'''.replace("REMOTE_IP", base64.b64encode(remote_ip.encode()).decode()).replace("FUNCTIONS", source("functions.inc.php")).replace("POLICY", source("admin-access.inc.php"))
+'''.replace("REMOTE_IP", base64.b64encode(remote_ip.encode()).decode()).replace("FUNCTIONS", source("functions.inc.php")).replace("POLICY", source("admin-access.inc.php")).replace("BINDINGS", source("session-credentials.inc.php"))
 
 
 def php(code):
@@ -154,6 +158,8 @@ echo json_encode($out);
 $ADMIN_IP_ALLOWLIST=['203.0.113.24']; $SESSION_LIFETIME=3600;
 if (!session_start()) throw new RuntimeException('Fixture session failed');
 $_SESSION=['mailcow_cc_role'=>__ROLE__,'SESS_REMOTE_UA'=>'fixture','CSRF'=>['TOKEN'=>'fictional']];
+$_SESSION['mailcow_cc_username']='fixtureadmin';
+mailcow_bind_login(mailcow_credential_stamp(__ROLE__, 'fixtureadmin', $fixture_hash));
 $_SERVER['REMOTE_ADDR']=__ADDRESS__; $_SERVER['REQUEST_URI']=__URI__;
 $fixture_api_access=__ACCESS__; if (__API__) $_SERVER['HTTP_X_API_KEY']='fictional';
 if (str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/')) define('MAILCOW_JSON_API', true);
@@ -198,6 +204,50 @@ eval(base64_decode('BLOCK'));
                     denied = role != "user" and address == "203.0.113.90"
                     self.assertEqual(report, {"status": 403 if denied else 200, "role": None if denied else role,
                                               "renewed": not denied})
+
+    def test_password_binding_covers_pending_login_reset_and_both_dual_identities(self):
+        result = php(r'''
+$_SERVER['REMOTE_ADDR']='203.0.113.24';
+$fixture_mfa=true;
+$out[] = check_login('fixturedomain','fictional-password',false,$stamp);
+$_SESSION['pending_mailcow_cc_stamp']=$stamp;
+$out[] = mailcow_session_credentials_valid();
+$old=$fixture_hash;
+$fixture_hash='changed';
+$out[] = mailcow_session_credentials_valid();
+clear_pending_auth();
+$out[] = isset($_SESSION['pending_mailcow_cc_stamp']);
+$fixture_hash=$old;
+$user='user@example.test';
+$user_stamp=mailcow_current_stamp('user',$user);
+$_SESSION=['password_reset'=>['username'=>$user,'stamp'=>$user_stamp]];
+$out[] = mailcow_session_credentials_valid();
+$fixture_hash='changed';
+$out[] = mailcow_session_credentials_valid();
+$fixture_hash=$old;
+$_SESSION=['dual-login'=>['username'=>'fixturedomain','role'=>'domainadmin','stamp'=>$stamp],
+  'mailcow_cc_username'=>$user,'mailcow_cc_role'=>'user','mailcow_cc_stamp'=>$user_stamp];
+$out[] = mailcow_session_credentials_valid();
+$_SESSION['dual-login']['role']='admin';
+$out[] = mailcow_session_credentials_valid();
+$_SESSION['dual-login']['role']='domainadmin';
+$_SESSION['mailcow_cc_stamp']=$stamp;
+$out[] = mailcow_session_credentials_valid();
+unset($_SESSION['mailcow_cc_stamp']);
+$out[] = mailcow_session_credentials_valid();
+echo json_encode($out);
+''')
+        self.assertEqual(result, ["pending", True, False, False, True, False, True, False, False, False])
+
+    def test_database_failure_denies_access_without_destroying_the_session(self):
+        result = php(r'''
+session_start();
+$_SESSION=['mailcow_cc_role'=>'user','mailcow_cc_username'=>'user@example.test','mailcow_cc_stamp'=>'fixture'];
+$pdo=new class { function prepare($sql) {throw new PDOException('fixture offline');} };
+register_shutdown_function(function(){echo json_encode([http_response_code(),session_status() === PHP_SESSION_ACTIVE]);});
+mailcow_enforce_session_credentials();
+''')
+        self.assertEqual(result, [503, True])
 
     def test_domain_admin_sso_does_not_consume_token_outside_policy(self):
         triggers = source("triggers.inc.php")
