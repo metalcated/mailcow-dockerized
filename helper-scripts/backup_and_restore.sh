@@ -38,12 +38,11 @@ if [[ ! -d ${BACKUP_LOCATION} ]]; then
   if [[ ! ${CREATE_BACKUP_LOCATION,,} =~ ^(yes|y)$ ]]; then
     exit 1
   else
-    mkdir -p ${BACKUP_LOCATION}
-    chmod 755 ${BACKUP_LOCATION}
+    (umask 077; mkdir -p -m 700 -- "$BACKUP_LOCATION") || exit 1
   fi
 else
-  if [[ ${1} == "backup" ]] && [[ -z $(echo $(stat -Lc %a ${BACKUP_LOCATION}) | grep -oE '[0-9][0-9][5-7]') ]]; then
-    echo "${BACKUP_LOCATION} is not write-able for others, that's required for a backup."
+  if [[ $1 == backup && ( ! -w $BACKUP_LOCATION || ! -x $BACKUP_LOCATION ) ]]; then
+    echo "The backup operator needs write and search access to the backup directory."
     exit 1
   fi
 fi
@@ -95,9 +94,11 @@ fi
 function backup() {
   local delete_days=
   DATE=$(date +"%Y-%m-%d-%H-%M-%S")
-  mkdir -p "${BACKUP_LOCATION}/mailcow-${DATE}" || return 1
-  chmod 755 "${BACKUP_LOCATION}/mailcow-${DATE}" || return 1
-  cp "${SCRIPT_DIR}/../mailcow.conf" "${BACKUP_LOCATION}/mailcow-${DATE}" || return 1
+  umask 077
+  mkdir -m 700 -- "$BACKUP_LOCATION/mailcow-$DATE" || return 1
+  chmod 700 "$BACKUP_LOCATION/mailcow-$DATE" || return 1
+  cp "$SCRIPT_DIR/../mailcow.conf" "$BACKUP_LOCATION/mailcow-$DATE" || return 1
+  chmod 600 "$BACKUP_LOCATION/mailcow-$DATE/mailcow.conf" || return 1
   touch "${BACKUP_LOCATION}/mailcow-${DATE}/.$ARCH" || return 1
   for bin in docker; do
   if [[ -z $(which ${bin}) ]]; then

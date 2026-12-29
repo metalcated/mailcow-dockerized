@@ -85,6 +85,10 @@ services:
             - clamd
 
     rspamd-mailcow:
+      entrypoint: ["/bin/bash", "/opt/mailcow-rspamd.sh"]
+      command: ["/usr/bin/rspamd", "-f", "-u", "_rspamd", "-g", "_rspamd"]
+      tmpfs:
+        - /run/mailcow-redis:rw,noexec,nosuid,nodev,size=1m
       image: ${RSPAMD_IMAGE:-ghcr.io/mailcow/rspamd:4.3.2-1@sha256:1cb42d655b05d37111a2789d2839db58dc931126e77360588b7ad8c167eb0c69}
       stop_grace_period: 30s
       depends_on:
@@ -100,6 +104,7 @@ services:
         - SPAMHAUS_DQS_KEY=${SPAMHAUS_DQS_KEY:-}
       volumes:
         - ./data/hooks/rspamd:/hooks:Z
+        - ./helper-scripts/maintenance/legacy-compat/rspamd.sh:/opt/mailcow-rspamd.sh:ro,z
         - ./data/conf/rspamd/custom/:/etc/rspamd/custom:z
         - ./data/conf/rspamd/override.d/:/etc/rspamd/override.d:Z
         - ./data/conf/rspamd/local.d/:/etc/rspamd/local.d:Z

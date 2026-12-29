@@ -54,6 +54,17 @@ class RspamdScopeTests(unittest.TestCase):
             self.assertEqual(compose(source, **overrides), before)
         self.assertEqual(compose(source), before)
         current = compose((ROOT / "docker-compose.yml").read_text())
+        service = current["services"]["rspamd-mailcow"]
+        self.assertEqual(service.pop("entrypoint"), ["/bin/bash", "/opt/mailcow-rspamd.sh"])
+        self.assertEqual(service.pop("command"), ["/usr/bin/rspamd", "-f", "-u", "_rspamd", "-g", "_rspamd"])
+        self.assertEqual(service.pop("tmpfs"), ["/run/mailcow-redis:rw,noexec,nosuid,nodev,size=1m"])
+        mount, = [v for v in service["volumes"] if v["target"] == "/opt/mailcow-rspamd.sh"]
+        self.assertTrue(mount["read_only"])
+        self.assertEqual(mount["source"], str(ROOT / "helper-scripts/maintenance/legacy-compat/rspamd.sh"))
+        service["volumes"].remove(mount)
+        for key in ("entrypoint", "command"):
+            if key in before["services"]["rspamd-mailcow"]:
+                service[key] = None
         self.assertEqual(current["services"]["rspamd-mailcow"], before["services"]["rspamd-mailcow"])
 
     def test_domain_footers_use_literal_substitution(self):
@@ -101,12 +112,43 @@ assert(expand_footer('', fields) == '')
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx"):
             self.assertEqual(run("git", "diff", BASELINE, "a20be67ca", "--", path), "")
             expected = "644b37cf2" if path == "data/conf/postfix" else BASELINE
+            if path == "data/conf/dovecot":
+                config = path + "/dovecot.conf"
+                original = run("git", "show", expected + ":" + config)
+                self.assertEqual((ROOT / config).read_text(), original.replace("auth_verbose_passwords = sha1:6", "auth_verbose_passwords = no"))
+                self.assertEqual(run("git", "diff", expected, "--", path, ":!" + config), "")
+                continue
             self.assertEqual(run("git", "diff", expected, "--", path), "")
         run("bash", "-n", "helper-scripts/maintenance/2026-10-rspamd.sh")
 
 
 @unittest.skipUnless(os.getenv("MAILCOW_TEST_RSPAMD_RUNTIME") == "1", "Enable isolated Rspamd mail fixtures")
 class RspamdRuntimeTests(unittest.TestCase):
+    def test_private_redis_on_repeated_start(self):
+        run("docker", "run", "--rm", "--pull=never", "--network=none",
+            "--tmpfs", "/run/mailcow-redis:noexec,nodev,nosuid,size=1m",
+            "--add-host", "rspamd:127.0.0.1", "--add-host", "dovecot:127.0.0.1",
+            "--add-host", "redis:127.0.0.1",
+            "-v", f"{ROOT}/helper-scripts/maintenance/legacy-compat/rspamd.sh:/adapter:ro",
+            "-v", f"{ROOT}/data/conf/rspamd:/fixture:ro",
+            "--entrypoint", "/bin/bash", BUNDLE_IMAGE, "-ec", r"""
+            for item in custom override.d local.d plugins.d lua rspamd.conf.local rspamd.conf.override; do
+              cp -a /fixture/$item /etc/rspamd/
+            done
+            nc() { return 0; }
+            dig() { if [[ $1 == a ]]; then echo 127.0.0.1; fi; }
+            redis-cli() { test "$REDISCLI_AUTH" = fixture && echo PONG; }
+            export -f dig nc redis-cli
+            export REDISPASS=fixture IPV4_NETWORK=172.22.1 SKIP_OLEFY=n SPAMHAUS_DQS_KEY=fixture
+            for i in 1 2; do
+              timeout 15 bash /adapter /bin/true
+              cmp /fixture/local.d/redis.conf /etc/rspamd/local.d/redis.conf
+              test "$(stat -c %u:%g:%a /run/mailcow-redis/redis.conf)" = 0:102:640
+              rspamadm configtest
+              rspamadm configdump redis | grep -q 'password = "fixture"'
+            done
+            """)
+
     def check_office_scan(self, name, olefy):
         message = EmailMessage(policy=policy.SMTP)
         message["From"] = "sender@example.test"

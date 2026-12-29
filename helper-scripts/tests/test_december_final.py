@@ -143,7 +143,7 @@ class MailDatabase(unittest.TestCase):
 
         def boot():
             return image_run(NEW_DOVE, r"""
-                mkdir -p /etc/dovecot/auth /etc/phpfpm /templates /etc/ssl/mail /mail_crypt /var/vmail_index
+                mkdir -p /etc/dovecot/auth /etc/sogo /etc/phpfpm /templates /etc/ssl/mail /mail_crypt /var/vmail_index
                 cp /src/dovecot.folders.conf /src/global_sieve_* /etc/dovecot/
                 cp /src/auth/passwd-verify.lua /etc/dovecot/auth/
                 touch /templates/quarantine.tpl /dev/console /etc/dovecot/extra.conf
@@ -155,6 +155,10 @@ class MailDatabase(unittest.TestCase):
                 printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/curl
                 chmod 755 /usr/local/bin/dig /usr/local/bin/curl
                 timeout 90 python3 /opt/legacy-dovecot.py /bin/true
+                for spec in /etc/sogo/sieve.creds:999 /etc/sogo/cron.creds:999 /etc/phpfpm/sogo-sso.pass:82 /etc/dovecot/dovecot-master.passwd:401 /etc/dovecot/sogo-sso.conf:401; do
+                  test "$(stat -c %u:%g:%a "${spec%:*}")" = "0:${spec#*:}:640"
+                done
+                test "$(doveconf -h auth_verbose_passwords)" = no
                 grep -Fq 'allow_nets=127.0.0.1/32,::1/128,172.22.1.248/32' /etc/dovecot/dovecot-master.passwd
                 test "$(wc -l < /etc/dovecot/dovecot-master.passwd)" -eq 1
                 doveconf -n >/dev/null
