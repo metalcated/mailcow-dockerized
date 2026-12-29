@@ -189,6 +189,16 @@ class MailDatabase(unittest.TestCase):
         self.assertIn("DB schema is 20112024_1105", boot())
         self.assertEqual(self.sql("SELECT is_running,success,exit_status FROM imapsync"), "0\t1\tOK")
 
+    def test_postfix_local_exception(self):
+        image_run(NEW_POST, """
+            test "$(postmap -q 'fixture@mailcow.local' regexp:/tmp/local.regexp)" = OK
+            for addr in 'box@example.test' 'box@mailcow.local.test' 'box@mailcowXlocal' 'a@b@mailcow.local'; do
+                status=0
+                postmap -q "$addr" regexp:/tmp/local.regexp || status=$?
+                test "$status" = 1
+            done
+        """, "-v", f"{ROOT}/data/conf/postfix/allow_mailcow_local.regexp:/tmp/local.regexp:ro")
+
     def test_postfix_generated_maps_upgrade_and_rollback(self):
         self.maps(POST, "before")
         self.maps(NEW_POST, "incompatible")
