@@ -15,6 +15,7 @@ ROLLBACK = "ghcr.io/mailcow/watchdog@sha256:58220cf0870e4c17cb035832809f8f0fca56
 ADAPTER = "data/Dockerfiles/watchdog/legacy-entrypoint.sh"
 SERVICE = "watchdog-mailcow"
 BUNDLE_IMAGE = "ghcr.io/mailcow/watchdog:2.14@sha256:248f538ce900d3472cecb45e14a4ca2b21bfcd962236d2f4eb24ac884ec4800e"
+REVISION_B_IMAGE = "ghcr.io/mailcow/watchdog:2.15@sha256:3f8fe6980502255d70f4c198b5575c4e9bca5e16fcb50475ffec96cfc2f6c3d3"
 
 
 class WatchdogScopeTests(unittest.TestCase):
@@ -26,6 +27,8 @@ class WatchdogScopeTests(unittest.TestCase):
         socket["read_only"] = True
         self.assertEqual(compose(source, watchdog_image=IMAGE)["services"][SERVICE], service)
         service["image"] = BUNDLE_IMAGE
+        self.assertEqual(compose(source, watchdog_image=BUNDLE_IMAGE)["services"][SERVICE], service)
+        service["image"] = REVISION_B_IMAGE
         self.assertEqual(compose(source)["services"][SERVICE], service)
         self.assertEqual(compose(source, watchdog_image="")["services"][SERVICE], service)
 
@@ -203,6 +206,11 @@ class BundleWatchdogRuntimeTests(WatchdogRuntimeTests):
         self.assertIn(self.original[self.original.index(start):self.original.index(end)], self.rendered)
         self.assertIn('--body-plain="${MAIL_BODY}"', self.rendered)
         self.assertIn('WEBHOOK_TEXT="${BODY}"', self.rendered)
+
+
+class RevisionBWatchdogRuntimeTests(BundleWatchdogRuntimeTests):
+    image = REVISION_B_IMAGE
+    digest = "008fbb2e0f3c4f16787b886456e855e3eaef809efca9bb458ce88ff2c5a5dc89"
 
 
 if __name__ == "__main__":

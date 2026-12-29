@@ -49,7 +49,8 @@ class RedisComposeTests(unittest.TestCase):
                     # Redis left sessions untouched; the November admin policy did not.
                     self.assertEqual(run("git", "show", STAGE + ":" + path),
                                      run("git", "show", BASELINE + ":" + path))
-                    expected = "9489ccd6"
+                    self.assertEqual(run("git", "diff", "9489ccd6", "a20be67ca", "--", path), "")
+                    expected = "88b9c667a"  # API identities and CSRF enforcement.
                 elif path == "data/web/inc/prerequisites.inc.php":
                     self.assertEqual(run("git", "show", STAGE + ":" + path),
                                      run("git", "show", BASELINE + ":" + path))

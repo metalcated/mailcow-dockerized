@@ -99,7 +99,9 @@ assert(expand_footer('', fields) == '')
         self.assertEqual(source.count("'Content-Transfer-Encoding', new_cte"), 2)
         check_legacy_schema(self, BASELINE)
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx"):
-            self.assertEqual(run("git", "diff", BASELINE, "--", path), "")
+            self.assertEqual(run("git", "diff", BASELINE, "a20be67ca", "--", path), "")
+            expected = "644b37cf2" if path == "data/conf/postfix" else BASELINE
+            self.assertEqual(run("git", "diff", expected, "--", path), "")
         run("bash", "-n", "helper-scripts/maintenance/2026-10-rspamd.sh")
 
 

@@ -487,7 +487,7 @@ services:
         - ./data/Dockerfiles/netfilter/modules/IPTables.py:/app/modules/IPTables.py:ro,z
 
     watchdog-mailcow:
-      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.14@sha256:248f538ce900d3472cecb45e14a4ca2b21bfcd962236d2f4eb24ac884ec4800e}
+      image: ${WATCHDOG_IMAGE:-ghcr.io/mailcow/watchdog:2.15@sha256:3f8fe6980502255d70f4c198b5575c4e9bca5e16fcb50475ffec96cfc2f6c3d3}
       command: ["/bin/bash", "${WATCHDOG_SCRIPT:-/watchdog-legacy-entrypoint.sh}"]
       dns:
         - ${IPV4_NETWORK:-172.22.1}.254

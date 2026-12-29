@@ -59,6 +59,12 @@ class DockerApiScopeTests(unittest.TestCase):
         self.assertTrue(mount["read_only"])
         self.assertEqual(mount["source"], str(ADAPTER))
         service["volumes"].remove(mount)
+        from test_phpfpm_legacy_update import PHP85_IMAGE
+        from test_sogo_legacy_update import SECURITY_IMAGE
+        from test_watchdog_legacy_update import REVISION_B_IMAGE
+        for name, image in {"sogo": SECURITY_IMAGE, "php-fpm": PHP85_IMAGE,
+                            "watchdog": REVISION_B_IMAGE}.items():
+            before["services"][name + "-mailcow"]["image"] = image
         self.assertEqual(before, after)
         rollback = compose(source, dockerapi_script="main.py")
         self.assertEqual(rollback["services"]["dockerapi-mailcow"]["command"], ["python", "main.py"])

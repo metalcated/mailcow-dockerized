@@ -86,7 +86,9 @@ class MorningHandoffTests(unittest.TestCase):
         for path in ("data/conf/postfix", "data/conf/dovecot", "data/conf/nginx",
                      "data/conf/rspamd/local.d/redis.conf",
                      "data/Dockerfiles/netfilter"):
-            self.assertEqual(run("git", "diff", "72055a93", "--", path), "")
+            self.assertEqual(run("git", "diff", "72055a93", "a20be67ca", "--", path), "")
+            expected = "644b37cf2" if path == "data/conf/postfix" else "72055a93"
+            self.assertEqual(run("git", "diff", expected, "--", path), "")
         self.assertEqual((ROOT / ENTRYPOINT).read_text(), expected_startup())
 
     def test_all_command_boxes_parse_and_deployment_is_service_scoped(self):
