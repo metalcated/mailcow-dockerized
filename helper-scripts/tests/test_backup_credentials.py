@@ -9,6 +9,33 @@ SCRIPTS = [HELPERS / name for name in ("backup_and_restore.sh", "_cold-standby.s
 
 
 class BackupCredentials(unittest.TestCase):
+    def test_rotation_requires_success_in_any_argument_order(self):
+        source = SCRIPTS[0].read_text()
+        function = source[source.index("function backup()"):source.index("function restore()")]
+        stubs = """
+        mkdir() { :; }
+        chmod() { :; }
+        cp() { :; }
+        touch() { :; }
+        which() { echo fixture; }
+        grep() { echo mariadb:fixture; }
+        docker() {
+          if [[ $1 == run ]]; then
+            [[ "$*" != *"backup_$FAIL.tar.gz"* ]] || return 1
+          else
+            echo fixture
+          fi
+        }
+        find() { echo rotation; }
+        BACKUP_LOCATION=/fixture
+        """
+        for fail in ("vmail", "crypt", "redis", "rspamd", "postfix", "mariadb", "none"):
+            for args in ("all --delete-days 7", "--delete-days 7 all"):
+                run = subprocess.run(["bash", "-c", stubs + function + f"\nFAIL={fail} backup {args}"],
+                                     capture_output=True, text=True, timeout=5)
+                self.assertEqual(run.returncode, int(fail != "none"), (fail, run.stderr))
+                self.assertEqual("rotation" in run.stdout, fail == "none")
+
     def test_sql_backup(self):
         for path in SCRIPTS:
             with self.subTest(script=path.name):
