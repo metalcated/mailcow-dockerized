@@ -37,6 +37,45 @@ async def backoff():
     assert delays == [1, 2, 4, 8, 16, 30, 30] and not ready.is_set()
 
 
+async def revocation(probe, sync):
+    cid = 'a' * 64
+    ticket = 'b' * 64
+    key = 'MAILCOW_REVOKE:' + ticket
+    mailbox = 'first@one.test'
+    container = sync.containers.get.return_value
+    container.id, container.status = cid, 'running'
+    container.labels = {'com.docker.compose.service': 'dovecot-mailcow'}
+    request = AsyncMock()
+    request.json.return_value = {'cmd': 'doveadm', 'task': 'revoke_sessions', 'ticket': ticket}
+
+    async def submit():
+        response = await main.post_containers(cid, 'exec', request)
+        return json.loads(response.body)['revoked']
+
+    assert not await submit()
+    await probe.psetex(key, 10, cid + ':' + mailbox)
+    await asyncio.sleep(.05)
+    assert not await submit()
+    for invalid in ('*@one.test', 'fi?st@one.test', '-f@one.test', 'a/b@one.test', '127.0.0.1', mailbox + '\n'):
+        await probe.setex(key, 15, cid + ':' + invalid)
+        assert not await submit()
+    await probe.setex(key, 15, 'd' * 64 + ':' + mailbox)
+    assert not await submit()
+    container.status = 'exited'
+    await probe.setex(key, 15, cid + ':' + mailbox)
+    assert not await submit()
+    container.status = 'running'
+    container.exec_run.assert_not_called()
+    container.exec_run.return_value = (0, b'kicked connections from the following users:\nfirst@one.test\n')
+    await probe.setex(key, 15, cid + ':' + mailbox)
+    assert await submit()
+    assert not await submit()
+    container.exec_run.assert_called_once_with(['/usr/bin/doveadm', 'kick', mailbox])
+    container.exec_run.return_value = (1, b'error')
+    await probe.setex(key, 15, cid + ':' + mailbox)
+    assert not await submit()
+
+
 async def fixture():
     assert not Path("/var/run/docker.sock").exists()
     await backoff()
@@ -71,6 +110,7 @@ async def fixture():
             async with main.lifespan(main.app):
                 main.dockerapi.container_post__exec__reload__nginx = action
                 await subscribers(1)
+                await revocation(probe, sync)
                 await dispatch(1)
                 for invalid in (b"not-json", b"[]", json.dumps(dict(payload, request={}))):
                     await probe.publish("MC_CHANNEL", invalid)

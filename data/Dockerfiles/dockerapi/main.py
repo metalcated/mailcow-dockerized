@@ -8,6 +8,7 @@ import asyncio
 import aiodocker
 import docker
 import logging
+import re
 from logging.config import dictConfig
 from fastapi import FastAPI, Response, Request
 from modules.DockerApi import DockerApi
@@ -125,6 +126,38 @@ async def get_containers(all: bool = False):
     }
     return Response(content=json.dumps(res, indent=4), media_type="application/json")
 
+async def revoke_sessions(container_id, ticket):
+  """Only PHP can issue the short-lived Redis record after a mailbox password write."""
+  if (not re.fullmatch(r"[a-f0-9]{64}", container_id) or not isinstance(ticket, str)
+      or not re.fullmatch(r"[a-f0-9]{64}", ticket)):
+    return False
+  try:
+    record = await dockerapi.redis_client.getdel("MAILCOW_REVOKE:" + ticket)
+    if not record:
+      return False
+    target, _, mailbox = record.decode("ascii").partition(":")
+    # doveadm interprets masks, IP ranges and options. Only allow literal mailboxes.
+    if (target != container_id or len(mailbox) > 254 or
+        not re.fullmatch(r"(?!-)[a-z0-9.!#$%&'+=^_~\x60{}-]+@[a-z0-9.-]+", mailbox)):
+      return False
+
+    def disconnect():
+      container = dockerapi.sync_docker_client.containers.get(container_id)
+      if (container.id != container_id or container.status != "running" or
+          container.labels.get("com.docker.compose.service") != "dovecot-mailcow"):
+        return False
+      status, output = container.exec_run(["/usr/bin/doveadm", "kick", mailbox])
+      if status == 68 and output.strip() == b"no users kicked":
+        return True
+      return (status == 0 and output.split() ==
+              [b"kicked", b"connections", b"from", b"the", b"following", b"users:", mailbox.encode("ascii")])
+
+    return await asyncio.to_thread(disconnect)
+  except Exception as exc:
+    dockerapi.logger.error("Mailbox session revocation failed (%s)", type(exc).__name__)
+    return False
+
+
 @app.post("/containers/{container_id}/{post_action}")
 async def post_containers(container_id : str, post_action : str, request: Request):
   global dockerapi
@@ -138,6 +171,10 @@ async def post_containers(container_id : str, post_action : str, request: Reques
     try:
       """Dispatch container_post api call"""
       if post_action == 'exec':
+        if (isinstance(request_json, dict) and request_json.get("cmd") == "doveadm"
+            and request_json.get("task") == "revoke_sessions"):
+          revoked = await revoke_sessions(container_id, request_json.get("ticket"))
+          return Response(content=json.dumps({"revoked": revoked}), media_type="application/json")
         if not request_json or not 'cmd' in request_json:
           res = {
             "type": "danger",

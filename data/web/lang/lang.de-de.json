@@ -1318,6 +1318,8 @@
         "pushover_sound": "Ton"
     },
     "warning": {
+        "sogo_revocation_failed": "Passwort geändert, aber die SOGo-Abmeldung konnte nicht bestätigt werden. Bitte den Administrator kontaktieren.",
+        "dovecot_revocation_failed": "Passwort geändert, aber E-Mail-Clients sind möglicherweise noch verbunden. Bitte den Administrator kontaktieren.",
         "cannot_delete_self": "Kann derzeit eingeloggten Benutzer nicht entfernen",
         "domain_added_sogo_failed": "Domain wurde hinzugefügt, aber SOGo konnte nicht neugestartet werden",
         "dovecot_restart_failed": "Dovecot wurde nicht erfolgreich neu gestartet, bitte prüfen Sie die Logs.",

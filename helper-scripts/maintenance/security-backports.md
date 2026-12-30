@@ -48,8 +48,8 @@ unvisited session valid again; do not restore old credentials for rollback.
 The same check covers pending password-based MFA, open reset forms, both
 identities in a delegated login and Mailcow-issued SOGo grants. A changed
 target mailbox loses its grant without removing the administrator's other
-grants. This does not terminate native SOGo sessions or connected IMAP
-clients, rotate app passwords or API keys, or revoke OAuth tokens.
+grants. The browser check alone does not terminate native connections,
+rotate app passwords or API keys, or revoke OAuth tokens.
 
 Before first deployment, arrange a one-time Mailcow sign-in for existing
 users: old browser sessions have no trusted fingerprint. Rotating DBPASS
@@ -63,6 +63,44 @@ From `helper-scripts/tests`, run `python3 -B -m unittest test_admin_ip_access`
 and the isolated `MAILCOW_TEST_PHP_HANDOFF=1 python3 -B -m unittest test_php_web_handoff`
 with cached fixture images. Test the new and old PHP versions against the
 same disposable Redis and MariaDB. Never use a production password for this.
+
+## Native mail sessions after a mailbox password change
+
+Self-service changes, password resets and administrator mailbox edits use
+`mailcow_revoke_mail_clients` after the password write. Administrator-only
+password changes and edits without a password do not run the disconnect.
+This is not a background watcher for direct SQL writes or past rotations.
+
+* Direct SOGo login: refresh the SQL login view and evict the account's
+  cached attributes. On SOGo 5.12.14 a protected request with the old
+  credentials returns the login page (which can be HTTP 200). This is
+  credential revalidation, not deletion of opaque session rows. Use a
+  different password and do not revert to the previous one. Mailbox
+  metadata edits retain their existing view/cache refresh.
+* Dovecot: PHP resolves the project's Dovecot container and creates a
+  15-second Redis ticket. The internal Docker API consumes it once with
+  GETDEL, verifies the exact running service, and runs doveadm kick with
+  a literal address as a separate argument. No force option, IP masks or
+  wildcard selectors. The pinned version disconnects **both IMAP and POP3**
+  for the mailbox, including connections using app passwords. Valid app
+  passwords can reconnect; revoke them separately when necessary.
+* Each step is attempted independently. A warning means the password was
+  saved, but revocation was not confirmed. Check PHP logs, the SQL view,
+  Memcached, Redis and Docker API availability, then verify connections
+  for that account. No queued retries or global session purge.
+
+From `helper-scripts/tests`, with cached images, run
+`MAILCOW_TEST_NATIVE_SESSIONS=1 MAILCOW_TEST_DOCKERAPI_RUNTIME=1 python3 -B -m unittest test_native_revocation test_dockerapi_legacy_update`.
+Fixtures use disposable accounts, isolated networks and a mocked Docker
+client. No host Docker socket is mounted in a test container.
+
+For rollout, notify operators before restarts. Use the legacy-main.py
+adapter and recreate only dockerapi-mailcow to refresh its single-file
+mount, then refresh PHP workers. Check the Redis subscription, container
+stats, and both an affected and an unaffected test mailbox. For rollback
+restore the previous PHP and adapter revision together and refresh the
+same services. No schema change. Closed connections cannot be restored
+by reverting the code; clients must reconnect.
 
 ## Present in the reviewed source
 

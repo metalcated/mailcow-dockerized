@@ -3147,6 +3147,7 @@ function mailbox($_action, $_type, $_data = null, $_extra = null) {
                 ':password_hashed' => $password_hashed,
                 ':username' => $username
               ));
+              if ($stmt->rowCount() === 1) mailcow_revoke_mail_clients($username);
             }
             // We could either set alias = 1 if alias = 2 or tune the Postfix alias table (that's what we did, TODO: do it the other way)
             $stmt = $pdo->prepare("UPDATE `alias` SET

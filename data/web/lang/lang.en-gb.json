@@ -1366,6 +1366,8 @@
         "years": "years"
     },
     "warning": {
+        "sogo_revocation_failed": "Password changed, but SOGo sign-out could not be confirmed. Contact your administrator.",
+        "dovecot_revocation_failed": "Password changed, but mail clients may still be connected. Contact your administrator.",
         "cannot_delete_self": "Cannot delete logged in user",
         "domain_added_sogo_failed": "Added domain but failed to restart SOGo, please check your server logs.",
         "dovecot_restart_failed": "Dovecot failed to restart, please check the logs",
