@@ -1020,7 +1020,7 @@ function formatBytes($size, $precision = 2) {
   }
   return round(pow(1024, $base - floor($base)), $precision) . $suffixes[floor($base)];
 }
-function update_sogo_static_view($mailbox = null) {
+function update_sogo_static_view($mailbox = null, $password_only = false) {
   if (getenv('SKIP_SOGO') == "y") {
     return true;
   }
@@ -1074,8 +1074,43 @@ function update_sogo_static_view($mailbox = null) {
 
   $stmt = $pdo->query("DELETE FROM _sogo_static_view WHERE `c_uid` NOT IN (SELECT `username` FROM `mailbox` WHERE `active` = '1');");
 
+  if ($password_only && $mailbox_exists) {
+    // SOGo rechecks the cookie against this cached login or the refreshed SQL view.
+    $cache = new Memcached();
+    $cache->addServer('memcached', 11211);
+    return $cache->delete(strtolower($mailbox) . '+attributes') || $cache->getResultCode() === Memcached::RES_NOTFOUND;
+  }
   flush_memcached();
+  return true;
 }
+
+// Called only after a committed password change. Neither failure should suppress the other check.
+function mailcow_revoke_mail_clients($username) {
+  global $redis;
+  try {
+    if (!update_sogo_static_view($username, true)) throw new RuntimeException();
+  } catch (Throwable $e) {
+    error_log('Mailcow password changed: SOGo credential refresh failed');
+    $_SESSION['return'][] = ['type' => 'warning', 'msg' => 'sogo_revocation_failed'];
+  }
+
+  try {
+    // Bind the short-lived request to this exact Compose service, not a caller-provided username.
+    $id = docker('get_id', 'dovecot-mailcow');
+    if (!is_string($id) || !preg_match('/^[0-9a-f]{64}$/D', $id)) throw new RuntimeException();
+    $ticket = bin2hex(random_bytes(32));
+    if (!$redis->setex('MAILCOW_REVOKE:' . $ticket, 15, $id . ':' . strtolower($username))) {
+      throw new RuntimeException();
+    }
+    $result = json_decode(docker('post', 'dovecot-mailcow', 'exec',
+      ['cmd' => 'doveadm', 'task' => 'revoke_sessions', 'ticket' => $ticket]), true);
+    if (($result['revoked'] ?? false) !== true) throw new RuntimeException();
+  } catch (Throwable $e) {
+    error_log('Mailcow password changed: Dovecot disconnect not confirmed');
+    $_SESSION['return'][] = ['type' => 'warning', 'msg' => 'dovecot_revocation_failed'];
+  }
+}
+
 function edit_user_account($_data) {
   global $lang;
   global $pdo;
@@ -1131,7 +1166,7 @@ function edit_user_account($_data) {
       ':username' => $username
     ));
 
-    update_sogo_static_view();
+    if ($stmt->rowCount() === 1) mailcow_revoke_mail_clients($username);
   }
   // edit password recovery email
   elseif (isset($pw_recovery_email)) {
@@ -2563,7 +2598,7 @@ function reset_password($action, $data = null) {
         return false;
       }
       clear_pending_auth();
-      update_sogo_static_view($username);
+      mailcow_revoke_mail_clients($username);
       $_SESSION['return'][] = ['type' => 'success', 'log' => [__FUNCTION__, $action, '*'], 'msg' => 'password_changed_success'];
       return true;
     break;
